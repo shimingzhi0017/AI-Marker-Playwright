@@ -179,7 +179,22 @@ test('图片经已有接口生成草稿，预览回填后保存并保留原始�
   assert.equal(await page.locator('#grading #answerImages img').count(),0);
   assert.equal(await page.locator('#presets #answerReferenceImages img').count(),1);
   assert.equal(await page.locator('#answerImages').count(),1);
+  assert.equal(await page.locator('#gradingStrictness').inputValue(),'normal');
+  assert.equal(await page.locator('#gradingStrictness option').count(),3);
+  const strictnessBeforeGenerator = await page.evaluate(() => {
+    const select = document.getElementById('gradingStrictness');
+    const button = document.getElementById('openRubricGenerator');
+    return Boolean(select && button && (select.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING));
+  });
+  assert.equal(strictnessBeforeGenerator,true);
+  await page.locator('#gradingStrictness').selectOption('lenient');
+  assert.equal(await page.locator('#strictnessMismatchDialog').isVisible(),false);
   await page.locator('#openRubricGenerator').click();
+  assert.equal(await page.locator('#rubricStrictness').count(),0);
+  assert.equal(await page.locator('#rubricStrictnessDisplay').count(),0);
+  assert.equal(await page.locator('.rubric-subject-level #rubricSubject').count(),1);
+  assert.equal(await page.locator('.rubric-subject-level #rubricTaskType').count(),1);
+  assert.match(await page.locator('#rubricPolicySummary').innerText(),/不苛求过程严谨或完整/);
   assert.equal(await page.locator('#rubricModel').getAttribute('list'),null);
   await page.locator('#rubricChooseModel').click();
   assert.equal(await page.locator('#rubricModelChoices button').count(),2);
@@ -191,8 +206,6 @@ test('图片经已有接口生成草稿，预览回填后保存并保留原始�
   assert.equal(await page.locator('#rubricModelChoices button').count(),2);
   await page.locator('#rubricModelChoices button').filter({hasText:/^vision$/}).click();
   assert.equal(await page.locator('#rubricMaxScore').inputValue(),'');
-  assert.equal(await page.locator('#rubricStrictness').inputValue(),'normal');
-  assert.equal(await page.locator('#rubricStrictness option').count(),3);
   assert.equal(await page.locator('#rubricScoringMethod').inputValue(),'auto');
   assert.equal(await page.locator('#rubricPromptDetails').getAttribute('open'),null);
   assert.equal(await page.locator('#rubricRequirements').evaluate(el=>el.readOnly),true);
@@ -205,20 +218,24 @@ test('图片经已有接口生成草稿，预览回填后保存并保留原始�
   }
   await page.locator('#rubricSubject').selectOption('physics');
   assert.match(await page.locator('#rubricRequirements').inputValue(),/学科：物理/);
-  await page.locator('#rubricMaxScore').fill('4');
-  assert.equal(await page.locator('#rubricRoundStep').inputValue(),'1');
-  await page.locator('#rubricScoreAllocation').fill('第一空2分，第二空2分，忽略图片原分值');
-  await page.locator('#rubricTeacherNotes').fill('单位缺失只扣一次');
-  await page.locator('#rubricStrictness').selectOption('lenient');
   assert.match(await page.locator('#rubricRequirements').inputValue(),/简写/);
   const physicsLenient=await page.locator('#rubricRequirements').inputValue();
   await page.waitForTimeout(800);assert.equal(await page.locator('#rubricRequirements').inputValue(),physicsLenient);
   await page.locator('#rubricSubject').selectOption('english');
   assert.match(await page.locator('#rubricRequirements').inputValue(),/学科：英语/);
   assert.notEqual(await page.locator('#rubricRequirements').inputValue(),physicsLenient);
-  await page.locator('#rubricStrictness').selectOption('strict');
+  await page.locator('#closeRubricGenerator').click();
+  await page.locator('#gradingStrictness').selectOption('strict');
+  assert.equal(await page.locator('#strictnessMismatchDialog').isVisible(),false);
+  await page.locator('#openRubricGenerator').click();
+  assert.match(await page.locator('#rubricPolicySummary').innerText(),/必要过程完备/);
+  await page.locator('#rubricSubject').selectOption('english');
   assert.match(await page.locator('#rubricRequirements').inputValue(),/必需词形、时态、拼写/);
   await page.locator('#rubricSubject').selectOption('physics');
+  await page.locator('#rubricMaxScore').fill('4');
+  assert.equal(await page.locator('#rubricRoundStep').inputValue(),'1');
+  await page.locator('#rubricScoreAllocation').fill('第一空2分，第二空2分，忽略图片原分值');
+  await page.locator('#rubricTeacherNotes').fill('单位缺失只扣一次');
   await page.locator('#rubricScoringMethod').selectOption('answers');
   await page.locator('#rubricPromptDetails summary').click();
   await page.locator('#rubricUseCustomPrompt').check();
@@ -234,7 +251,7 @@ test('图片经已有接口生成草稿，预览回填后保存并保留原始�
   assert.equal(await page.locator('#rubricRequirements').inputValue(),'允许同义词，但必须写出单位');
   await page.locator('#generateRubric').click();
   await requestStarted.promise;
-  for(const id of ['rubricSubject','rubricStrictness','rubricScoringMethod','rubricTeacherNotes','rubricUseCustomPrompt','rubricRequirements','closeRubricGenerator'])assert.equal(await page.locator('#'+id).isDisabled(),true);
+  for(const id of ['rubricSubject','rubricScoringMethod','rubricTeacherNotes','rubricUseCustomPrompt','rubricRequirements','closeRubricGenerator'])assert.equal(await page.locator('#'+id).isDisabled(),true);
   reply.resolve();
   await page.locator('#rubricDraft').waitFor({state:'visible'});
   assert.equal(await page.locator('#rubricScoringMethod').isEnabled(),true);
@@ -251,11 +268,13 @@ test('图片经已有接口生成草稿，预览回填后保存并保留原始�
   await page.locator('#applyGeneratedRubric').click();
   assert.equal(await page.locator('#question').inputValue(),'识别题目');
   assert.equal(await page.locator('#answer').inputValue(),'识别答案');
+  assert.equal(await page.locator('#gradingStrictness').inputValue(),'strict');
   await page.locator('#savePreset').click();await page.waitForFunction(()=>document.querySelector('#dirtyBadge').hidden);
   const saved=JSON.parse(fs.readFileSync(path.join(root,'config.json'),'utf8')).presets[cfg.active];
   assert.equal(saved.question.images.length,1);assert.equal(saved.answer.images.length,1);
   assert.match(saved.rubric.text || saved.rubric,/第一空/);
   assert.equal(saved.scoring.maxScore,4);
+  assert.equal(saved.scoring.strictness,'strict');
   assert.equal(saved.rubricGeneration.version,2);
   assert.equal(saved.rubricGeneration.strictness,'strict');
   assert.equal(saved.rubricGeneration.useCustomPrompt,true);
@@ -263,7 +282,9 @@ test('图片经已有接口生成草稿，预览回填后保存并保留原始�
   assert.equal(saved.rubricGeneration.notes,'单位缺失只扣一次');
   assert.equal(saved.rubricGeneration.subject,'physics');
   assert.equal(saved.rubricGeneration.scoreAllocation,'第一空2分，第二空2分，忽略图片原分值');
-  await page.reload();await page.locator('[data-tab=presets]').click();await page.locator('#openRubricGenerator').click();
+  await page.reload();await page.locator('[data-tab=presets]').click();
+  assert.equal(await page.locator('#gradingStrictness').inputValue(),'strict');
+  await page.locator('#openRubricGenerator').click();
   assert.equal(await page.locator('#rubricRequirements').inputValue(),'允许同义词，但必须写出单位');
   assert.equal(await page.locator('#rubricMaxScore').inputValue(),'4');
   assert.equal(await page.locator('#rubricSubject').inputValue(),'physics');
@@ -272,22 +293,54 @@ test('图片经已有接口生成草稿，预览回填后保存并保留原始�
   assert.equal(await page.locator('#rubricUseCustomPrompt').isChecked(),true);
   assert.match(await page.locator('#rubricSubjectReviewSummary').innerText(),/以教师自定义提示词为准/);
   await page.locator('#closeRubricGenerator').click();
-  await page.locator('#rubric').fill('第一问：满分4分\n已编辑的标准。\n学科：化学。\n评分口径：宽松；给分方式为按要点／步骤给分。');
+
+  // 已有评分标准时修改宽严程度：取消恢复原值且不触发 dirty；保留现有标准提示不一致；立即打开重新生成
+  await page.locator('#rubric').fill('第一问：满分4分\n已保存的严格模板。\n学科：物理。\n评分口径：严格；给分方式为按要点／步骤给分。');
+  await page.locator('#savePreset').click();await page.waitForFunction(()=>document.querySelector('#dirtyBadge').hidden);
+  await page.locator('#gradingStrictness').selectOption('lenient');
+  assert.equal(await page.locator('#strictnessMismatchDialog').isVisible(),true);
+  await page.locator('#cancelStrictnessChange').click();
+  assert.equal(await page.locator('#strictnessMismatchDialog').isVisible(),false);
+  assert.equal(await page.locator('#gradingStrictness').inputValue(),'strict');
+  assert.equal(await page.locator('#dirtyBadge').isVisible(),false);
+
+  await page.locator('#gradingStrictness').selectOption('lenient');
+  assert.equal(await page.locator('#strictnessMismatchDialog').isVisible(),true);
+  await page.locator('#keepExistingRubric').click();
+  assert.equal(await page.locator('#strictnessMismatchDialog').isVisible(),false);
+  assert.equal(await page.locator('#gradingStrictness').inputValue(),'lenient');
+  assert.equal(await page.locator('#strictnessMismatchHint').isVisible(),true);
+  assert.match(await page.locator('#strictnessMismatchHint').innerText(),/宽松/);
+  await page.locator('#savePreset').click();await page.waitForFunction(()=>document.querySelector('#dirtyBadge').hidden);
+  await page.reload();await page.locator('[data-tab=presets]').click();
+  assert.equal(await page.locator('#gradingStrictness').inputValue(),'lenient');
+  assert.equal(await page.locator('#strictnessMismatchHint').isVisible(),true);
+  const actual=JSON.parse(fs.readFileSync(path.join(root,'config.json'),'utf8')).presets[cfg.active];
+  assert.equal(actual.scoring.strictness,'lenient');assert.match(promptFor(actual),/本次实际阅卷口径[：:]宽松/);
+
+  await page.locator('#gradingStrictness').selectOption('normal');
+  assert.equal(await page.locator('#strictnessMismatchDialog').isVisible(),true);
+  await page.locator('#regenerateWithNewStrictness').click();
+  assert.equal(await page.locator('#strictnessMismatchDialog').isVisible(),false);
+  assert.equal(await page.locator('#rubricGeneratorDialog').isVisible(),true);
+  assert.match(await page.locator('#rubricPolicySummary').innerText(),/过程足以支持结论给满分/);
+  await page.locator('#closeRubricGenerator').click();
+
+  // 旧方案兼容：scoring.strictness 为空时自动读取评分标准正文中的宽严程度并回填，且不弹窗
+  const legacyCfg=JSON.parse(fs.readFileSync(path.join(root,'config.json'),'utf8'));
+  legacyCfg.presets[cfg.active].scoring.strictness='';
+  legacyCfg.presets[cfg.active].rubric='第一问：满分4分\n已编辑的标准。\n学科：化学。\n评分口径：宽松；给分方式为按要点／步骤给分。';
+  fs.writeFileSync(path.join(root,'config.json'),JSON.stringify(legacyCfg));
+  await page.reload();await page.locator('[data-tab=presets]').click();
+  assert.equal(await page.locator('#gradingStrictness').inputValue(),'lenient');
+  assert.equal(await page.locator('#strictnessMismatchDialog').isVisible(),false);
   await page.locator('#openRubricGenerator').click();
   assert.equal(await page.locator('#rubricSubject').inputValue(),'chemistry');
-  assert.equal(await page.locator('#rubricStrictness').inputValue(),'lenient');
+  assert.match(await page.locator('#rubricPolicySummary').innerText(),/不苛求过程严谨或完整/);
   assert.equal(await page.locator('#rubricScoringMethod').inputValue(),'points');
   assert.equal(await page.locator('#rubricUseCustomPrompt').isChecked(),false);
   assert.match(await page.locator('#rubricSubjectReviewSummary').innerText(),/守恒与反应条件/);
   await page.locator('#closeRubricGenerator').click();
-  await page.locator('#rubric').fill('第一问：满分4分\n已保存的旧严格模板。\n学科：物理。\n评分口径：严格；给分方式为按要点／步骤给分。');
-  await page.locator('#gradingStrictness').selectOption('lenient');
-  await page.locator('#savePreset').click();await page.waitForFunction(()=>document.querySelector('#dirtyBadge').hidden);
-  await page.reload();await page.locator('[data-tab=presets]').click();
-  assert.equal(await page.locator('#gradingStrictness').inputValue(),'lenient');
-  const actual=JSON.parse(fs.readFileSync(path.join(root,'config.json'),'utf8')).presets[cfg.active];
-  assert.equal(actual.scoring.strictness,'lenient');assert.match(promptFor(actual),/本次实际阅卷口径[：:]宽松/);
-  await page.locator('#openRubricGenerator').click();assert.equal(await page.locator('#rubricStrictness').inputValue(),'lenient');
   assert.deepEqual(errors,[]);
 });
 

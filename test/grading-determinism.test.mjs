@@ -125,6 +125,45 @@ test('structured deductions trigger policy and consistency audits even when pros
     }]
   });
   assert.ok(sumMismatch.consistencyIssues.some(i => /满分4分减扣分合计2分不等于得分3分/.test(i)));
+
+  const soleMissingStep = auditGradingResult(lenientCfg, {
+    gradingMode: 'lenient',
+    score: 3,
+    comment: '第（1）问得3分。',
+    scoringDetails: [{
+      label: '第（1）问', maxScore: 4, score: 3, reason: '结果正确，但未写出中间方程。',
+      deductions: [{ points: 1, category: 'missing_key_step', evidence: '未写出公式' }]
+    }]
+  });
+  assert.ok(soleMissingStep.policyIssues.some(i => /missing_key_step/.test(i)));
+
+  const partialCreditOnWrongAnswer = auditGradingResult({ ...lenientCfg, scoring: { strictness: 'lenient', maxScore: 6, units: [] } }, {
+    gradingMode: 'lenient',
+    score: 3,
+    comment: '第（2）问得3分。',
+    scoringDetails: [{
+      label: '第（2）问', maxScore: 6, score: 3,
+      reason: '停止时间判断正确得3分；未写加速阶段位移及总位移合成，且最终结果不是26.4m，扣3分。',
+      deductions: [
+        { points: 1, category: 'missing_key_step', evidence: '未写出加速阶段位移关系' },
+        { points: 1, category: 'missing_key_step', evidence: '未写出总位移合成关系' },
+        { points: 1, category: 'substantive', evidence: '未给出正确最终结果 26.4 m' }
+      ]
+    }]
+  });
+  assert.deepEqual(partialCreditOnWrongAnswer.policyIssues, []);
+
+  const pureAnswerOnly = auditGradingResult(lenientCfg, {
+    gradingMode: 'lenient',
+    score: 1,
+    comment: '第（1）问得1分。',
+    scoringDetails: [{
+      label: '第（1）问', maxScore: 4, score: 1,
+      reason: '只写了最终答案，未写过程，按标准仅给结果分1分。',
+      deductions: [{ points: 3, category: 'missing_key_step', evidence: '仅写最终答案，未写解题过程' }]
+    }]
+  });
+  assert.deepEqual(pureAnswerOnly.policyIssues, []);
 });
 
 test('few-shot corrections deduplicate by reason, rank by frequency, and render into prompt', () => {

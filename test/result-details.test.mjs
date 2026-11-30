@@ -5,7 +5,7 @@ import {launchBrowser} from '../src/browser.mjs';
 
 test('详情显示同总分不同分项、仲裁依据、旧记录缺失和文本安全', {timeout:30000}, async t=>{
   const browser=await launchBrowser({headless:true});t.after(()=>browser.close());const page=await browser.newPage({viewport:{width:390,height:844}});
-  await page.route('https://fixture.test/**',route=>route.fulfill({contentType:route.request().url().match(/\.m?js$/)?'text/javascript':'text/html',body:route.request().url().match(/\.m?js$/)?fs.readFileSync(new URL(`../ui${new URL(route.request().url()).pathname}`,import.meta.url),'utf8'):'<!doctype html><div id="details"></div>'}));
+  await page.route('https://fixture.test/**',route=>{const pathname=new URL(route.request().url()).pathname;if(pathname==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><link rel="stylesheet" href="/style.css"><div id="details" class="history-readable"></div>'});return route.fulfill({contentType:pathname.endsWith('.css')?'text/css':'text/javascript',body:fs.readFileSync(new URL(`../ui${pathname}`,import.meta.url),'utf8')});});
   await page.goto('https://fixture.test/');
   await page.evaluate(async()=>{
     const {renderResultDetails}=await import('/result-details.js');window.renderResultDetails=renderResultDetails;
@@ -100,4 +100,96 @@ test('详情显示同总分不同分项、仲裁依据、旧记录缺失和文�
   const verifiedText=await page.locator('#details').innerText();
   assert.match(verifiedText,/口径与自洽核验/);
   assert.match(verifiedText,/9 分 → 当前 10 分/);
+
+  await page.evaluate(()=>{
+    const bareAnswer=String.raw`解：`+'\n'+String.raw`（1）N=\sin37^\circ F=12\,\text{N}，f=\mu N=6\,\text{N}，T=\cos37^\circ F=16\,\text{N}，F_{\text{合}}=T-f=10\,\text{N}=ma\Rightarrow a_1=5\,\text{m/s}^2，v_1=at=10\,\text{m/s}。`+'\n'+String.raw`（2）由（1）知f=6\,\text{N}，以物体运动方向为正方向，f=ma_2\Rightarrow a_2=-3\,\text{m/s}^2；x_1=v_0t_1+\frac{1}{2}a_1t_1^2=10\,\text{m}，x_2=v_0t_2+\frac{1}{2}a_2t_2^2=\frac{33}{2}\,\text{m}，x_{\text{总}}=x_1+x_2=\frac{53}{2}\,\text{m}。`;
+    const a={
+      score:4,model:'deepseek-v4.1-flash',studentAnswer:bareAnswer,
+      comment:String.raw`第（1）问得2分。`+'\n'+String.raw`第（2）问得2分。总分：4分。`,
+      scoringDetails:[
+        {label:'第（1）问',maxScore:4,score:2,deductions:[{points:1,category:'substantive',evidence:String.raw`将支持力写成\(N=\sin37^\circ F=12\text{ N}\)`},{points:1,category:'substantive',evidence:String.raw`最终写成\(v_1=10\text{ m/s}\)`}]},
+        {label:'第（2）问',maxScore:6,score:2,deductions:[{points:2,category:'substantive',evidence:String.raw`未写出\(t_2=2.4\text{ s}<3\text{ s}\)`},{points:1,category:'substantive',evidence:'未合成总位移'},{points:1,category:'substantive',evidence:String.raw`最终结果\(x_{\text{总}}=\frac{53}{2}\text{ m}\)`}]}
+      ]
+    };
+    const b={
+      score:3,model:'gpt-6-luna',studentAnswer:'作答B',
+      comment:String.raw`第（1）问得$2$分。\n第（2）问得$1$分。\n总分：$2+1=3$分。`,
+      scoringDetails:[
+        {label:'第（1）问',maxScore:4,score:2,deductions:[{points:2,category:'substantive',evidence:'支持力与结果错误'}]},
+        {label:'第（2）问',maxScore:6,score:1,deductions:[{points:5,category:'substantive',evidence:String.raw`减速动力学及位移结果错，仅保留\(x_1\)得1分`}]}
+      ]
+    };
+    const result={
+      score:4,rawScore:3.5,studentAnswer:bareAnswer,expectedGradingMode:'lenient',
+      comment:`${a.comment}\n${b.comment}`,
+      scoringDetails:[
+        {label:'第（1）问',maxScore:4,score:2,deductions:a.scoringDetails[0].deductions},
+        {label:'第（2）问',maxScore:6,score:1.5,deductions:a.scoringDetails[1].deductions}
+      ],
+      dualEval:{result:'average',a,b}
+    };
+    window.renderResultDetails(document.querySelector('#details'),{result},true);
+  });
+  const historyAvgText=await page.locator('#details').innerText();
+  assert.doesNotMatch(historyAvgText,/\\frac|\\sin|\\text|\\\(|\\\)|\\n/);
+  assert.match(historyAvgText,/双评各小问取均分合计 3\.5 分，按得分步长四舍五入后最终得 4 分/);
+  assert.match(historyAvgText,/【主评（4 分）】/);
+  assert.match(historyAvgText,/【复评（3 分）】/);
+  await page.locator('.review-audit > summary').click();
+  const secondRow=page.locator('tbody tr').nth(1);
+  const secondRowText=await secondRow.innerText();
+  assert.doesNotMatch(secondRowText,/\\frac|\\text|\\\(|\\\)/);
+  assert.match(secondRowText,/\[主评\] -2分/);
+  assert.match(secondRowText,/\[复评\] -5分/);
+  assert.ok(await secondRow.locator('.deduction-badge math').count()>=2);
+  assert.ok(await page.locator('#details .review-section math').count()>=6);
+});
+
+test('多公式扣分徽章保持内联换行且不截断、清理异常ANSI控制序列', {timeout:30000}, async t=>{
+  const browser=await launchBrowser({headless:true});t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:960,height:800}});
+  await page.route('https://fixture.test/**',route=>{
+    const pathname=new URL(route.request().url()).pathname;
+    if(pathname==='/') return route.fulfill({contentType:'text/html',body:'<!doctype html><link rel="stylesheet" href="/style.css"><div id="details" class="history-readable" style="width:760px"></div>'});
+    return route.fulfill({contentType:pathname.endsWith('.css')?'text/css':'text/javascript',body:fs.readFileSync(new URL(`../ui${pathname}`,import.meta.url),'utf8')});
+  });
+  await page.goto('https://fixture.test/');
+  await page.evaluate(async()=>{
+    const {renderResultDetails}=await import('/result-details.js');
+    const result={
+      score:7,
+      studentAnswer:String.raw`（2）$\u001b[?25l\Delta x=2.4\text{m}$`,
+      expectedGradingMode:'lenient',
+      comment:'第（1）问得2分。\n第（2）问得5分。',
+      scoringDetails:[
+        {label:'第（1）问',maxScore:4,score:2,deductions:[{points:1,category:'substantive',evidence:String.raw`A1：$N=F\sin37^\circ+mg$ 的符号错误，应为 $N=mg-F\sin37^\circ$。`}]},
+        {label:'第（2）问',maxScore:6,score:5,deductions:[{points:1,category:'substantive',evidence:String.raw`A5：沿用第（1）问存在受力关系错误时所得的初始数据，总位移为 $23.1\,\mathrm{m}$，不等于正确值 $26.4\,\mathrm{m}$；按跨问错误延续条款仅扣结果分。`}]}
+      ],
+      dualEval:{
+        result:'arbitration',
+        a:{score:9,model:'deepseek-v4.1-flash',scoringDetails:[{label:'第（1）问',score:3},{label:'第（2）问',score:6}]},
+        b:{score:4,model:'gpt-6-luna',scoringDetails:[{label:'第（1）问',score:2},{label:'第（2）问',score:2}]}
+      }
+    };
+    renderResultDetails(document.querySelector('#details'),{result},true);
+  });
+  const answerText=await page.locator('#details .review-section').nth(1).innerText();
+  assert.doesNotMatch(answerText,/\\Delta|\u001b/);
+  assert.ok(await page.locator('#details .review-section math').count()>=1);
+  await page.locator('.review-audit > summary').click();
+  const styles=await page.evaluate(()=>({
+    badges:[...document.querySelectorAll('.deduction-badge')].map(el=>getComputedStyle(el).display),
+    maths:[...document.querySelectorAll('.deduction-badge math')].map(el=>({overflowX:getComputedStyle(el).overflowX,text:el.textContent}))
+  }));
+  assert.equal(styles.badges.length,2);
+  for(const display of styles.badges){
+    assert.notEqual(display,'flex');
+    assert.notEqual(display,'inline-flex');
+  }
+  assert.ok(styles.maths.length>=4);
+  for(const m of styles.maths){
+    assert.equal(m.overflowX,'visible');
+  }
+  const auditText=await page.locator('.review-audit').innerText();
+  assert.doesNotMatch(auditText,/\\sin|\\mathrm|\\circ/);
 });

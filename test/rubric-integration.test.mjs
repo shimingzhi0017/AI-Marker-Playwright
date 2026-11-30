@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rubricGradingSettings, gradingPolicyForRubric, rubricSubjects, rubricScoringMethods, solutionGradingPolicy } from '../ui/rubric-prompts.js';
+import { rubricGradingSettings, gradingPolicyForRubric, rubricSubjects, rubricScoringMethods, solutionGradingPolicy, extractRubricStrictness, resolvePresetStrictness } from '../ui/rubric-prompts.js';
 import { subjectReviewRules, subjectReviewSummaries } from '../ui/subject-review-rules.js';
 import { generateRubric } from '../src/rubric-generator.mjs';
 import { promptFor } from '../src/domain.mjs';
@@ -53,4 +53,16 @@ test('all saved scoring methods survive without replacing teacher allocation',()
     assert.equal(rubricGradingSettings(text,{scoringMethod:'answers'}).scoringMethod,scoringMethod);
     assert.ok(gradingPolicyForRubric(text).includes(`本次给分方式：${entry.label}`));
   }
+});
+
+test('unified strictness resolver handles explicit, legacy rubric, generation fallback, and blank presets',()=>{
+  assert.equal(extractRubricStrictness('学科：物理。\n评分口径：宽松；给分方式为按要点／步骤给分。'),'lenient');
+  assert.equal(extractRubricStrictness('答案要求：严格。'),'strict');
+  assert.equal(extractRubricStrictness('评分口径：自定义。'),'custom');
+  assert.equal(extractRubricStrictness('未标注模式的普通文本'),'');
+
+  assert.equal(resolvePresetStrictness({scoring:{strictness:'strict'},rubric:'评分口径：宽松。',rubricGeneration:{strictness:'lenient'}}),'strict');
+  assert.equal(resolvePresetStrictness({scoring:{strictness:''},rubric:'第一问：满分4分\n评分口径：宽松。',rubricGeneration:{strictness:'strict'}}),'lenient');
+  assert.equal(resolvePresetStrictness({scoring:{},rubric:'旧手写标准',rubricGeneration:{strictness:'strict'}}),'strict');
+  assert.equal(resolvePresetStrictness({rubric:'',scoring:{}}),'normal');
 });

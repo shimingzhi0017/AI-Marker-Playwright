@@ -227,6 +227,18 @@ test('可视化配置、评分改分、填分、暂停、历史和来源校验',
   assert.equal(await page.locator('#providerDialog').isVisible(),true);
   await page.locator('#closeProvider').click();await page.locator('#viewProviderModels').click();
   assert.match(await page.locator('#manualModelList').innerText(),/doubao-seed/);
+  const modelDialogLayout = await page.evaluate(() => {
+    const dialog = document.getElementById('providerModelsDialog').getBoundingClientRect();
+    const firstItem = document.querySelector('#manualModelList > div').getBoundingClientRect();
+    return { width: dialog.width, leftGap: firstItem.left - dialog.left };
+  });
+  assert.ok(modelDialogLayout.width >= 860, `模型目录弹窗宽度过窄：${modelDialogLayout.width}`);
+  assert.ok(modelDialogLayout.leftGap >= 16, `模型列表左边距不足：${modelDialogLayout.leftGap}`);
+  await page.locator('#providerModelSearch').fill('pro');
+  assert.equal(await page.locator('#manualModelList > div').count(),1);
+  assert.match(await page.locator('#manualModelList').innerText(),/doubao-seed.*pro/);
+  await page.locator('#providerModelSearch').fill('');
+  assert.equal(await page.locator('#manualModelList > div').count(),2);
   await page.locator('#closeProviderModels').click();
   assert.ok((await page.request.get(app.url+'/provider-templates.js')).ok());
   await page.locator('.workspace-card.active').click();await page.locator('[data-tab=grading]').click();await page.evaluate(()=>document.querySelector('#adaptTemplate').click());

@@ -74,7 +74,11 @@ test('image MIME detection, resizing, RGBA white flatten, and lossless vs JPEG s
 
 test('platform image optimization wires into /api/image dynamic MIME and HTML/CSV exports', { timeout: 30000 }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'marker-step7-img-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let app;
+  t.after(async () => {
+    await app?.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 
   const noisyRaw = crypto.randomBytes(800 * 600 * 3);
   const densePng = await sharp(noisyRaw, { raw: { width: 800, height: 600, channels: 3 } }).png({ compressionLevel: 1 }).toBuffer();
@@ -110,8 +114,7 @@ test('platform image optimization wires into /api/image dynamic MIME and HTML/CS
   assert.equal(imgs[1].mime, 'image/png');
   assert.ok(imgs[1].data.startsWith('data:image/png;base64,'));
 
-  const app = await createApp({ root });
-  t.after(() => app.close());
+  app = await createApp({ root });
 
   const imageFiles = await app.store.images('rec-img-1', imgs);
   app.store.save({
@@ -196,10 +199,14 @@ test('stripEmbeddedPolicyTemplates cleans legacy/conflicting policies without mu
 
 test('task metrics API, UI history metrics banner, and offline benchmark/replay CLI work end to end', { timeout: 60000 }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'marker-step7-metrics-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let app, browser;
+  t.after(async () => {
+    await browser?.close();
+    await app?.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 
-  const app = await createApp({ root });
-  t.after(() => app.close());
+  app = await createApp({ root });
 
   const imgBuf = await sharp({ create: { width: 200, height: 100, channels: 3, background: '#fff' } }).jpeg({ quality: 88 }).toBuffer();
   const imgFiles = await app.store.images('m-1', [{ buffer: imgBuf }]);
@@ -273,8 +280,7 @@ test('task metrics API, UI history metrics banner, and offline benchmark/replay 
   assert.equal(filteredMetrics.total, 2);
   assert.equal(filteredMetrics.submittedCount, 2);
 
-  const browser = await launchBrowser({ headless: true });
-  t.after(() => browser.close());
+  browser = await launchBrowser({ headless: true });
   const page = await browser.newPage();
   await page.goto(app.url);
   await page.locator('[data-tab=history]').click();

@@ -235,6 +235,39 @@ test('HTTP 400/422 gracefully downgrades unsupported response_format and system 
   await assert.rejects(requestModel(provider, 'unknown', parts, [], undefined, { remaining: 4 }), /HTTP 400：model not found/);
   assert.equal(bodies.length, 1);
 
+  mode = 'opaque_400';
+  resetModelCapabilityCache();
+  bodies.length = 0;
+  const opaqueServer = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    bodies.push(body);
+    res.setHeader('Content-Type', 'application/json');
+    if (bodies.length === 1) {
+      res.writeHead(400);
+      res.end(JSON.stringify({ error: { message: 'upstream 400: invalid request parameters (InferHub.ModelArts.81001.400)' } }));
+      return;
+    }
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(validPayload(4)) } }] }));
+  });
+  await new Promise(resolve => opaqueServer.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => opaqueServer.close(resolve)));
+  const opaqueRes = await requestModel(
+    { endpoint: `http://127.0.0.1:${opaqueServer.address().port}/v1`, apiKey: 'k', jsonMode: true, temperature: 0 },
+    'm',
+    parts,
+    [],
+    undefined,
+    { remaining: 4 }
+  );
+  assert.equal(JSON.parse(opaqueRes).score, 4);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1].temperature, undefined);
+  assert.equal(bodies[1].response_format, undefined);
+  assert.equal(bodies[1].messages.length, 1);
+  assert.equal(bodies[1].messages[0].role, 'user');
+
   // generateRubric also sends jsonMode by default unless disabled
   mode = 'reject_json';
   resetModelCapabilityCache();
@@ -370,4 +403,105 @@ test('requestModel survives stacked 429, 500 and dual 400 downgrades within atte
   const text = await requestModel(provider, 'm', { system: 'SYS', user: 'USR' }, [], undefined, { remaining: 8 });
   assert.equal(step, 6);
   assert.equal(text, '{"score":4}');
+});
+
+test('chat and responses SSE streams parse content, reset idle timeout per chunk, and downgrade stream:false on HTTP 400', async t => {
+  const requests = [];
+  let mode = 'chat_sse';
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    requests.push({ url: req.url, body });
+
+    if (mode === 'stream_400' && body.stream === true) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'stream parameter is not supported' } }));
+      return;
+    }
+    if (mode === 'stream_400') {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '{"score":5}' } }] }));
+      return;
+    }
+    if (mode === 'stall') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write('data: {"choices":[{"delta":{"content":"{\\"sco"}}]}\n\n');
+      return;
+    }
+
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8' });
+    if (mode === 'chat_sse') {
+      res.write('data: {"choices":[{"delta":{"content":"{\\"score\\":"}}]}\n\n');
+      await new Promise(r => setTimeout(r, 70));
+      res.write('data: {"choices":[{"delta":{"content":"8}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}\n\n');
+      res.write('data: [DONE]\n\n');
+      res.end();
+      return;
+    }
+    // responses_sse: 3 chunks separated by 70ms (>120ms total, under 110ms per-chunk idle timeout)
+    res.write('event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"{\\"score\\":"}\n\n');
+    await new Promise(r => setTimeout(r, 70));
+    res.write('event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"9}"}\n\n');
+    await new Promise(r => setTimeout(r, 70));
+    res.write('event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output_text":"{\\"score\\":9}","usage":{"input_tokens":20,"output_tokens":6,"total_tokens":26}}}\n\n');
+    res.end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  resetModelCapabilityCache();
+  const base = `http://127.0.0.1:${server.address().port}/v1`;
+  const usages = [];
+  const chatRes = await requestModel(
+    { protocol: 'chat', endpoint: base, apiKey: 'k', timeoutMs: 200 },
+    'm-chat',
+    'hi',
+    [],
+    undefined,
+    { remaining: 4, onUsage: u => usages.push(u) }
+  );
+  assert.equal(chatRes, '{"score":8}');
+  assert.equal(requests[0].body.stream, true);
+  assert.equal(usages[0].totalTokens, 15);
+
+  mode = 'responses_sse';
+  const respRes = await requestModel(
+    { protocol: 'responses', endpoint: base, apiKey: 'k', timeoutMs: 110 },
+    'm-resp',
+    'hi',
+    [],
+    undefined,
+    { remaining: 4, onUsage: u => usages.push(u) }
+  );
+  assert.equal(respRes, '{"score":9}');
+  assert.equal(requests[1].body.stream, true);
+  assert.equal(usages[1].totalTokens, 26);
+
+  mode = 'stall';
+  await assert.rejects(
+    requestModel({ protocol: 'chat', endpoint: base, apiKey: 'k', timeoutMs: 90, disableCapabilityCache: true }, 'm-stall', 'hi', [], undefined, { remaining: 2 }),
+    /请求超时/
+  );
+
+  mode = 'stream_400';
+  requests.length = 0;
+  const fallbackRes = await requestModel(
+    { protocol: 'chat', endpoint: base, apiKey: 'k' },
+    'm-no-stream',
+    'hi',
+    [],
+    undefined,
+    { remaining: 4 }
+  );
+  assert.equal(fallbackRes, '{"score":5}');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].body.stream, true);
+  assert.equal(requests[1].body.stream, false);
+
+  // Cached streamUnsupported skips stream:true on subsequent call
+  requests.length = 0;
+  await requestModel({ protocol: 'chat', endpoint: base, apiKey: 'k' }, 'm-no-stream', 'hi', [], undefined, { remaining: 4 });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].body.stream, false);
 });

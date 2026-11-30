@@ -79,7 +79,7 @@ export async function createApp({ root = process.env.AI_MARKER_DATA_ROOT || defa
   const adaptationConfig=loadSettings(file);if(!adaptationConfig.adaptationGroups){fs.copyFileSync(file,file+'.before-adaptation-groups');migrateGroups(adaptationConfig);fs.writeFileSync(file,JSON.stringify(adaptationConfig,null,2));}
   const store = new Store(data);
   coordinator.stores.add(store);
-  const state = { running: false, phase: '待开始', reason: '请导入原插件配置，或在设置中填写方案和模型。', count: 0, record: null, snapshot: null, diagnosisError: '', browserOpen: false, review: false, countdown: null };
+  const state = { running: false, phase: '待开始', reason: '先在左侧完成“阅卷方案”和“评分设置”，再打开浏览器开始阅卷。', count: 0, record: null, snapshot: null, diagnosisError: '', browserOpen: false, review: false, countdown: null };
   let context, page, platform, runner, pendingReview, timer, runPromise, submissionObserver, topicTracker, opening = false, generation = 0;
   let pickerToken;const adaptationDebug=new AdaptationDebugger(()=>platform);
   const events = [];
@@ -196,10 +196,10 @@ export async function createApp({ root = process.env.AI_MARKER_DATA_ROOT || defa
     if (!snapshot) {state.phase='阅卷完成';state.reason='本题已全部阅完，请在网站选择留在当前题或切换下一题。';note(state.reason);return;}
     const preset = cfg.presets[cfg.taskScopedConfig ? cfg.active : cfg.bindings?.[snapshot.taskId] || cfg.active]; validateConfig(preset);
     const workflow = cfg.workflows[preset.workflowId];
-    if (cfg.mode === 'unattended' && !workflow?.dualEval?.enabled) throw Error('无人值守模式需要启用“双模型复评与仲裁”，否则无法进行高精度自动阅卷');
+    if (cfg.mode === 'unattended' && !workflow?.dualEval?.enabled) throw Error('开启“无人值守”前，请先在“评分设置”里勾选“双模型复评”，两个模型互相核对更稳妥');
     for (const entry of [workflow?.model, ...(workflow?.dualEval?.enabled ? [workflow.dualEval.secondary, workflow.dualEval.arbitration] : [])]) {
       const provider = cfg.providers[entry?.provider];
-      if (!entry?.model || !provider?.endpoint || !(provider.apiKey || process.env[provider.apiKeyEnv || ''])) throw Error('请在“模型接口”中填写接口地址、密钥和工作流模型');
+      if (!entry?.model || !provider?.endpoint || !(provider.apiKey || process.env[provider.apiKeyEnv || ''])) throw Error('请先在“AI 接口”里填好接口地址和密钥，并在“评分设置”里选好模型');
     }
     const readinessError = submissionReadinessError(cfg, snapshot);
     if (cfg.mode !== 'trial' && readinessError) throw Error(readinessError);

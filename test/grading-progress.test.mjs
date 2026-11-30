@@ -133,3 +133,89 @@ test('双评分项一致时交叉验证；发现模型总分异常则交仲裁�
   assert.equal(inconsistent.dualEval.result, 'arbitration');
   assert.equal(inconsistent.formatWarning, undefined);
 });
+
+test('单路评测超时或服务异常时，双评自动由仲裁替补复核并按分差决定是否通过或人工核对', async t => {
+  let scenario = 'one_timeout_agree';
+  const makeReply = score => ({
+    gradingMode: 'lenient',
+    score,
+    studentAnswer: 'x=1',
+    comment: `得分${score}`,
+    subScores: [],
+    scoringDetails: [{ label: '第（1）问', score, maxScore: 10, reason: `给${score}分` }],
+    recognition: { status: 'clear', coverageChecked: true, notes: [], issues: [] },
+    gradingIssues: []
+  });
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const model = JSON.parse(raw).model;
+    if (model === 'primary' && scenario !== 'both_timeout') {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      if (!res.destroyed && !res.writableEnded) res.end('{}');
+      return;
+    }
+    if (scenario === 'both_timeout') {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      if (!res.destroyed && !res.writableEnded) res.end('{}');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json');
+    const score = model === 'secondary' ? 8 : scenario === 'one_timeout_disagree' ? 4 : 8;
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(makeReply(score)) } }] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  const config = { answer: 'x=1', rubric: '第（1）问：满分10分\n答案正确得10分。', workflowId: 'w', scoring: { strictness: 'lenient', maxScore: 10 } };
+  const settings = {
+    requestBudget: 6,
+    gradingTimeoutMs: 4000,
+    providers: { p: { endpoint: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'fixture', timeoutMs: 80 } },
+    workflows: { w: { model: { provider: 'p', model: 'primary' }, dualEval: { enabled: true, questionType: 'subjective', threshold: 2, secondary: { provider: 'p', model: 'secondary' }, arbitration: { provider: 'p', model: 'arbitration' } } } }
+  };
+
+  const recovered = await grade(config, settings, []);
+  assert.equal(recovered.dualEval.result, 'arbitration');
+  assert.equal(recovered.score, 8);
+  assert.equal(recovered.formatWarning, undefined);
+  assert.match(recovered.formatNote, /主评请求超时或异常，已由仲裁模型替补独立复核并与另一路评分一致/);
+  assert.equal(recovered.dualEval.a.outputFailure.isRequestFailure, true);
+
+  scenario = 'one_timeout_disagree';
+  const disagreed = await grade(config, settings, []);
+  assert.equal(disagreed.dualEval.result, 'arbitration');
+  assert.equal(disagreed.score, 4);
+  assert.match(disagreed.formatWarning, /主评模型请求异常，且另一路模型（8分）与仲裁模型（4分）分差超过允许范围/);
+
+  scenario = 'both_timeout';
+  await assert.rejects(grade(config, settings, []), /请求超时/);
+
+  scenario = 'primary_opaque_400';
+  const http400Server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const model = JSON.parse(raw).model;
+    res.setHeader('Content-Type', 'application/json');
+    if (model === 'primary') {
+      res.writeHead(400);
+      res.end(JSON.stringify({ error: { message: 'upstream 400: invalid request parameters (InferHub.ModelArts.81001.400)' } }));
+      return;
+    }
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(makeReply(8)) } }] }));
+  });
+  await new Promise(resolve => http400Server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => http400Server.close(resolve)));
+  const recovered400 = await grade(
+    config,
+    {
+      ...settings,
+      providers: { p: { endpoint: `http://127.0.0.1:${http400Server.address().port}/v1`, apiKey: 'fixture', disableCapabilityCache: true } }
+    },
+    []
+  );
+  assert.equal(recovered400.dualEval.result, 'arbitration');
+  assert.equal(recovered400.score, 8);
+  assert.equal(recovered400.formatWarning, undefined);
+  assert.equal(recovered400.dualEval.a.outputFailure.isRequestFailure, true);
+});

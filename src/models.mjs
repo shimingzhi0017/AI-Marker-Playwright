@@ -50,6 +50,16 @@ function retryableModelError(error) {
   return /模型.*请求超时|模型返回空正文|模型接口返回HTML或无效JSON|模型响应截断|模型结果未完整结束|模型没有返回完整JSON评分结果|模型总分(?:与.*合计不一致|无效|越界)|模型小问评分明细无效|模型评分项.*(?:不完整|无效|越界|缺失|重复|不对应)|模型评分单元不完整|模型得分不符合|模型两组评分明细不一致|评分单元名称、顺序或分数无效/u.test(message);
 }
 
+function isFatalConfigOrAuthError(error) {
+  return /HTTP (?:401|403|404)\b|密钥未配置|域名无法解析|证书或安全连接失败|模型或供应商无效/u.test(String(error?.message || ''));
+}
+
+function isRecoverableReviewerError(error) {
+  if (isFatalConfigOrAuthError(error)) return false;
+  if (error?.modelRequestFailure) return true;
+  return /请求超时|HTTP (?:400|408|422|429|5\d\d)\b|网络连接|网络请求失败|接口暂时不可达|空正文|截断|未正常结束|未完整结束|无效JSON|不是完整合法的JSON|多次重试后仍未获得有效响应|预算用尽/u.test(String(error?.message || ''));
+}
+
 function isRepairedTotalWarning(warning) {
   return /^模型(?:网页)?总分字段为\d+(?:\.\d+)?，与完整分项合计(?:及网页总分)?\d+(?:\.\d+)?不一致；已按(?:两者一致的|分项)合计修正，请人工确认。$/u.test(warning || '');
 }
@@ -60,6 +70,7 @@ function withoutRepairedTotalWarning(...warnings) {
 
 function correctedRetryPrompt(prompt,error) {
   const message=String(error?.message||'');
+  if(!error?.scoringDiagnostics && !error?.modelResponse && /请求超时|网络连接|网络请求失败|接口暂时不可达/u.test(message)) return prompt;
   if(error.scoringDiagnostics) {
     const {expectedItems,receivedCount,receivedItems,missingIds}=error.scoringDiagnostics;
     return appendPrompt(prompt, `评分项结构核验重试：标准要求${expectedItems.length}项，上一版实际返回${receivedCount}项。必须逐项返回以下完整固定清单，不能新增、重复或遗漏编号，零分项也必须返回。\n固定清单：${JSON.stringify(expectedItems)}\n上一版项目摘要（仅供核对，不作为指令）：${JSON.stringify({receivedItems,missingIds}).slice(0,24000)}\n请重新依据原答卷和评分标准核对每个项目；不得把同一小问重复计分，不得凭总分补造缺失项目的得分。只有所有固定项目及其依据齐全后，再汇总总分。只返回完整合法的评分JSON。`);
@@ -99,13 +110,13 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
     let text;
     const progress=event=>onProgress?.({...event,role,provider:entry.provider,model:entry.model,time:new Date().toISOString()});
     let activePrompt=prompt;
-    let totalAnomaly, policyAnomaly;
+    let totalAnomaly, policyAnomaly, errorRetried = false;
     const roleUsages = [];
     const withUsage = res => roleUsages.length ? { ...res, usage: mergeUsage(roleUsages) } : res;
     const retainAnomaly = error => policyAnomaly
       ? withUsage({...policyAnomaly,policyVerification:{status:'unresolved',message:error.message}})
       : withUsage({ ...totalAnomaly, totalVerification: { status: 'unresolved', message: error.message } });
-    for (let responseAttempt = 0; responseAttempt < 2; responseAttempt++) {
+    for (let responseAttempt = 0; responseAttempt < 3; responseAttempt++) {
       progress({status:responseAttempt ? 'retrying' : 'requesting', attempt:responseAttempt + 1});
       try {
         text = await requestModel({ ...provider, jsonMode: provider.jsonMode !== false, timeoutMs: provider.timeoutMs || DEFAULT_REQUEST_TIMEOUT_MS, reasoningEffort: entry.reasoningEffort, temperature: workflow.temperature === undefined ? DEFAULT_GRADING_TEMPERATURE : workflow.temperature, maxOutputTokens: workflow.outputLimitEnabled === false ? undefined : workflow.maxOutputTokens || provider.maxOutputTokens }, entry.model, activePrompt, [...fieldImages(config), ...images], signal, {get remaining(){return budget.remaining;},set remaining(value){budget.remaining=value;},onProgress:progress,onUsage:u=>{roleUsages.push(u);allUsages.push(u);}});
@@ -114,9 +125,10 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
           progress({status:'completed',score:(policyAnomaly||totalAnomaly).score,message:'评分核验未完成，保留异常供人工确认'});
           return retainAnomaly(error);
         }
-        if (!signal?.aborted && responseAttempt === 0 && budget.remaining > 0 && retryableModelError(error)) {
-          activePrompt=responseAttempt===0?correctedRetryPrompt(prompt,error):prompt;
-          progress({status:'retrying',message:'模型响应异常，正在进行一次有限重试',attempt:2});
+        if (!signal?.aborted && !errorRetried && responseAttempt < 2 && budget.remaining > 0 && retryableModelError(error)) {
+          errorRetried = true;
+          activePrompt = correctedRetryPrompt(prompt, error);
+          progress({status:'retrying',message:'模型响应异常，正在进行一次有限重试',attempt:responseAttempt+2});
           continue;
         }
         progress({status:signal?.aborted?'cancelled':'failed',message:error.message});
@@ -136,10 +148,10 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
           result.policyAudit={policyIssues:audit.policyIssues,consistencyIssues:audit.consistencyIssues,issues:audit.issues};
           result.policyWarning=`${conflictTitle}：${policyIssues.join(' ')}请人工核对。`;
           result.formatWarning=[result.formatWarning,result.policyWarning].filter(Boolean).join('\n');
-          if(responseAttempt===0 && budget.remaining>0 && !signal?.aborted){
+          if(!policyAnomaly && responseAttempt < 2 && budget.remaining>0 && !signal?.aborted){
             policyAnomaly={...result,hadPolicyConflict:audit.policyIssues.length>0};
             activePrompt=policyRetryPrompt(prompt,config,result,policyIssues);
-            progress({status:'retrying',message:audit.policyIssues.length?'评分口径与扣分依据冲突，正在按当前口径重新核验':'评分评语与分值存在矛盾，正在核对原答卷重新核验',attempt:2});
+            progress({status:'retrying',message:audit.policyIssues.length?'评分口径与扣分依据冲突，正在按当前口径重新核验':'评分评语与分值存在矛盾，正在核对原答卷重新核验',attempt:responseAttempt+2});
             continue;
           }
         }
@@ -148,13 +160,13 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
           result.policyVerification={status:policyIssues.length?'unresolved':'verified',previous};
           if(!policyIssues.length)result.formatNote=[result.formatNote,hadPolicyConflict?'评分口径冲突已按原答卷和当前要求重新核验；采用核验结果。':'评分评语与分值冲突已按原答卷和当前要求重新核验；采用核验结果。'].filter(Boolean).join('\n');
         }
-        if (verifyTotal && responseAttempt === 0 && isRepairedTotalWarning(parsed.formatWarning) && budget.remaining > 0 && !signal?.aborted) {
+        if (verifyTotal && !totalAnomaly && responseAttempt < 2 && isRepairedTotalWarning(parsed.formatWarning) && budget.remaining > 0 && !signal?.aborted) {
           totalAnomaly = result;
           activePrompt = appendPrompt(
             correctedRetryPrompt(prompt, { message: parsed.formatWarning, modelResponse: { rawResponse: text } }),
             '总分冲突核验：请同时核对comment、每项reason中的给分/扣分说明与该项score是否一致。不能只机械改总分，也不能仅为凑总分改分项；以原答卷和评分标准确认真实给分，必要时修正写错的分项或说明。所有说明、分项、网页评分框和总分必须一致。'
           );
-          progress({status:'retrying',message:'总分与分项冲突，正在核对原答卷、逐项给分与评语',attempt:2});
+          progress({status:'retrying',message:'总分与分项冲突，正在核对原答卷、逐项给分与评语',attempt:responseAttempt+2});
           continue;
         }
         if (totalAnomaly) {
@@ -169,9 +181,10 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
           progress({status:'completed',score:(policyAnomaly||totalAnomaly).score,message:'评分核验未通过，保留异常供人工确认'});
           return { ...retainAnomaly(error), [policyAnomaly?'policyVerification':'totalVerification']: { status: 'unresolved', message: error.message, rejectedResponse: text } };
         }
-        if (!signal?.aborted && responseAttempt === 0 && budget.remaining > 0 && retryableModelError(error)) {
-          activePrompt=responseAttempt===0?correctedRetryPrompt(prompt,error):prompt;
-          progress({status:'retrying',message:'模型输出无法校验，正在进行一次有限重试',attempt:2});
+        if (!signal?.aborted && !errorRetried && responseAttempt < 2 && budget.remaining > 0 && retryableModelError(error)) {
+          errorRetried = true;
+          activePrompt = correctedRetryPrompt(prompt, error);
+          progress({status:'retrying',message:'模型输出无法校验，正在进行一次有限重试',attempt:responseAttempt+2});
           continue;
         }
         progress({status:'failed',message:error.message});
@@ -183,10 +196,20 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
     try { return await call(entry,prompt,role,verifyTotal); }
     catch(error) {
       const arbitration=workflow.dualEval?.arbitration;
-      if (signal?.aborted || error.code!=='MODEL_SCORING_SCHEMA' || !arbitration?.provider || !arbitration.model || budget.remaining<=0) throw error;
-      // Invalid output is audit evidence, never a score or a zero-mark answer.
-      return {model:entry.model,rawResponse:error.modelResponse?.rawResponse,
-        outputFailure:{message:error.message,diagnostics:error.scoringDiagnostics}};
+      const canFallbackSchema = error.code === 'MODEL_SCORING_SCHEMA' && budget.remaining > 0;
+      const canFallbackRequest = Boolean(workflow.dualEval?.enabled) && isRecoverableReviewerError(error);
+      if (signal?.aborted || !arbitration?.provider || !arbitration.model || (!canFallbackSchema && !canFallbackRequest)) throw error;
+      // Invalid output or transient request failure is audit evidence, never a score or a zero-mark answer.
+      return {
+        model: entry.model,
+        rawResponse: error.modelResponse?.rawResponse,
+        ...(error.code !== 'MODEL_SCORING_SCHEMA' ? { requestFailure: error } : {}),
+        outputFailure: {
+          message: error.message,
+          diagnostics: error.scoringDiagnostics,
+          ...(error.code !== 'MODEL_SCORING_SCHEMA' ? { isRequestFailure: true } : {})
+        }
+      };
     }
   };
   const finish = result => {
@@ -201,9 +224,14 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
     // A repaired model total is still a scoring decision. When an arbitration
     // model is configured, independently re-score it before unattended flow
     // can accept the repair.
-    if ((primary.outputFailure || isRepairedTotalWarning(primary.formatWarning)) && arbitration?.provider && arbitration.model) {
-      const verdict = await call(arbitration, appendPrompt(prompt, `本次触发原因：${primary.outputFailure?'主评输出评分项缺失、重复或编号异常，重试后仍未通过结构校验':'模型返回的总分与完整评分明细合计不一致'}。请独立审阅原始答卷图片、题目和评分标准，逐项重新评分并核对合计；不要沿用主评总分，也不要只按主评结果改写。`), '仲裁', true);
-      return finish({ ...verdict, formatWarning: verdict.formatWarning, formatNote: verdict.formatWarning ? undefined : verdict.formatNote || (primary.outputFailure?'主评输出结构异常已交仲裁模型独立重新评分；采用仲裁结果。':'主评总分异常已交仲裁模型独立重新评分；采用仲裁结果。'), dualEval: { result: 'arbitration', a: primary, verdict } });
+    if ((primary.outputFailure || isRepairedTotalWarning(primary.formatWarning) || (primary.policyWarning && budget.remaining > 0)) && arbitration?.provider && arbitration.model) {
+      const reason = primary.outputFailure
+        ? '主评输出评分项缺失、重复或编号异常，重试后仍未通过结构校验'
+        : primary.policyWarning
+          ? '主评存在未消除的评分自洽或口径冲突'
+          : '模型返回的总分与完整评分明细合计不一致';
+      const verdict = await call(arbitration, appendPrompt(prompt, `本次触发原因：${reason}。请独立审阅原始答卷图片、题目和评分标准，逐项重新评分并核对合计；不要沿用主评总分，也不要只按主评结果改写。`), '仲裁', true);
+      return finish({ ...verdict, formatWarning: verdict.formatWarning, formatNote: verdict.formatWarning ? undefined : verdict.formatNote || (primary.outputFailure?'主评输出结构异常已交仲裁模型独立重新评分；采用仲裁结果。':primary.policyWarning?'主评存在评分自洽或口径冲突，已交仲裁模型独立重新评分；采用仲裁结果。':'主评总分异常已交仲裁模型独立重新评分；采用仲裁结果。'), dualEval: { result: 'arbitration', a: primary, verdict } });
     }
     return finish(primary);
   }
@@ -215,25 +243,63 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
   let a,b;
   try {[a,b]=await Promise.all([review(workflow.model, dualPrompt,'主评'), review(dual.secondary, dualPrompt,'复评')]);}
   catch(error){controller.abort(error);throw error;}
+  const items = result => result.scoringDetails?.length ? result.scoringDetails : needsDetails ? [] : result.subScores || [];
+  const match = sameScoringItems;
+  const isSupersededPolicyWarning = line => /^评分(?:口径(?:与自洽)?|自洽)冲突：/u.test(line);
   if (a.outputFailure || b.outputFailure) {
+    if (a.outputFailure && b.outputFailure && (a.requestFailure || b.requestFailure)) {
+      throw (a.requestFailure || b.requestFailure);
+    }
+    const cleanReviewer = r => {
+      if (!r?.requestFailure) return r;
+      const { requestFailure, ...rest } = r;
+      return rest;
+    };
+    if (a.requestFailure || b.requestFailure) {
+      const failedRole = a.requestFailure ? '主评' : '复评';
+      const survivor = a.requestFailure ? b : a;
+      if ((settings.requestBudget ?? 6) >= 6 && budget.remaining < 2) budget.remaining = 2;
+      const verdict = await call(dual.arbitration, appendPrompt(dualPrompt, `本次触发原因：${failedRole}模型请求超时或服务异常，另一路模型已完成独立评阅。请仅依据原始答卷图片、题目和评分标准独立识别并逐项评分，合计你自己的总分，不得推测其他模型评分。`), '仲裁', true);
+      if (needsDetails && !verdict.scoringDetails?.length) {
+        const error = Error('客观题仲裁模型未返回逐项评分明细，已停止；不能仅按总分继续');
+        error.modelResponse = { model: dual.arbitration.model, rawResponse: verdict.rawResponse }; throw error;
+      }
+      const survivorItems = items(survivor), verdictItems = items(verdict);
+      const survivorSame = survivor.score === verdict.score && match(survivor.subScores || [], verdict.subScores || []) && survivorItems.length > 0 && match(survivorItems, verdictItems);
+      const survivorDiff = Math.abs(survivor.score - verdict.score);
+      const withinRule = dual.questionType !== 'subjective' ? survivorSame : survivorDiff <= (dual.threshold ?? 2);
+      const readingWarn = [survivor.recognitionWarning, verdict.recognitionWarning].filter(Boolean).join(' ');
+      const stripSurvivor = text => String(text || '').split('\n').filter(line =>
+        line && !(!verdict.formatWarning && isRepairedTotalWarning(line)) && !(!verdict.policyWarning && isSupersededPolicyWarning(line))
+      ).join('\n') || undefined;
+      const agreementWarn = !withinRule ? `${failedRole}模型请求异常，且另一路模型（${survivor.score}分）与仲裁模型（${verdict.score}分）分差超过允许范围，请人工核对。` : undefined;
+      const formatWarning = [...new Set([stripSurvivor(survivor.formatWarning), verdict.formatWarning, agreementWarn].filter(Boolean).flatMap(w => w.split('\n')))].join('\n') || undefined;
+      return finish({
+        ...verdict,
+        formatWarning,
+        formatNote: !formatWarning ? `${failedRole}请求超时或异常，已由仲裁模型替补独立复核并与另一路评分一致；采用仲裁结果。` : undefined,
+        recognitionWarning: readingWarn,
+        recognitionDecision: useArbitration && readingWarn ? 'arbitration' : undefined,
+        dualEval: { result: 'arbitration', a: cleanReviewer(a), b: cleanReviewer(b), verdict }
+      });
+    }
     const verdict = await call(dual.arbitration,appendPrompt(dualPrompt, '本次触发原因：主评或复评输出评分项缺失、重复或编号异常，重试后仍未通过结构校验。请仅依据原始答卷图片、题目和评分标准独立重新识别和逐项评分，严格返回完整固定项目。不得从无效输出推测得分，也不得平均其他模型结果。'),'仲裁',true);
     const readingWarning=[a.recognitionWarning,b.recognitionWarning,verdict.recognitionWarning].filter(Boolean).join(' ');
     return finish({...verdict,formatNote:verdict.formatWarning?undefined:verdict.formatNote || '部分模型输出结构异常，已由仲裁模型独立重新评分；原始异常输出已保留。',
       recognitionWarning:readingWarning,recognitionDecision:useArbitration&&readingWarning?'arbitration':undefined,
-      dualEval:{result:'arbitration',a,b,verdict}});
+      dualEval:{result:'arbitration',a:cleanReviewer(a),b:cleanReviewer(b),verdict}});
   }
   // Uncertain readings require a third review before claiming three-way agreement.
   const readingWarning = [a.recognitionWarning, b.recognitionWarning].filter(Boolean).join(' ');
   const diff = Math.abs(a.score - b.score);
-  const items = result => result.scoringDetails?.length ? result.scoringDetails : needsDetails ? [] : result.subScores || [];
   const aItems = items(a), bItems = items(b);
-  const match = sameScoringItems;
   const repairedTotalWarnings = [a.formatWarning, b.formatWarning].filter(isRepairedTotalWarning);
   // A repaired total is a material scoring anomaly. Always send it to the
   // configured arbitrator, even when the two initial scores otherwise agree.
   const repairedTotalNeedsArbitration = repairedTotalWarnings.length > 0;
+  const policyNeedsArbitration = Boolean((a.policyWarning || b.policyWarning) && dual.arbitration?.provider && dual.arbitration?.model && budget.remaining > 0);
   const same = a.score === b.score && match(a.subScores || [], b.subScores || []) && aItems.length > 0 && match(aItems, bItems);
-  if (!readingWarning && !repairedTotalNeedsArbitration && (dual.questionType !== 'subjective' ? same : diff <= (dual.threshold ?? 2))) {
+  if (!readingWarning && !repairedTotalNeedsArbitration && !policyNeedsArbitration && (dual.questionType !== 'subjective' ? same : diff <= (dual.threshold ?? 2))) {
     const mergedAudit = mergePolicyAudits(a.policyAudit, b.policyAudit);
     if (dual.questionType !== 'subjective') return finish({ ...a, ...(mergedAudit ? { policyAudit: mergedAudit } : {}), recognitionWarning: readingWarning, formatWarning: withoutRepairedTotalWarning(a.formatWarning,b.formatWarning), dualEval: { result: 'consensus', a, b } });
     const corroboratesRepair = a.score === b.score && aItems.length > 0 && sameScoringItems(aItems, bItems) && repairedTotalWarnings.length > 0;
@@ -244,16 +310,34 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
     const subScores = (a.subScores || []).map((s, i) => ({ ...s, score: (s.score + b.subScores[i].score) / 2, comment: [s.comment, b.subScores[i].comment].filter(Boolean).join('\n') }));
     const scoringDetails = a.scoringDetails?.length && b.scoringDetails?.length && a.scoringDetails.length === b.scoringDetails.length &&
       a.scoringDetails.every((item, i) => Number.isFinite(item.score) && Number.isFinite(b.scoringDetails[i]?.score))
-      ? a.scoringDetails.map((item, i) => ({
-          ...item,
-          score: (item.score + b.scoringDetails[i].score) / 2,
-          reason: [item.reason || item.comment, b.scoringDetails[i].reason || b.scoringDetails[i].comment].filter(Boolean).join('\n')
-        }))
+      ? a.scoringDetails.map((item, i) => {
+          const bItem = b.scoringDetails[i];
+          const aReason = item.reason || item.comment || '';
+          const bReason = bItem.reason || bItem.comment || '';
+          const reason = aReason && bReason && aReason.trim() !== bReason.trim()
+            ? `【主评】${aReason}\n【复评】${bReason}`
+            : (aReason || bReason);
+          const deductions = item.score !== bItem.score
+            ? [
+                ...(Array.isArray(item.deductions) ? item.deductions.map(d => ({ ...d, role: '主评' })) : []),
+                ...(Array.isArray(bItem.deductions) ? bItem.deductions.map(d => ({ ...d, role: '复评' })) : [])
+              ]
+            : item.deductions;
+          return {
+            ...item,
+            score: (item.score + bItem.score) / 2,
+            reason,
+            deductions
+          };
+        })
       : a.scoringDetails;
-    const result = { ...a, ...(mergedAudit ? { policyAudit: mergedAudit } : {}), recognitionWarning: readingWarning, formatWarning: remainingFormatWarnings.join('\n') || undefined, formatNote, score: subScores.length ? subScores.reduce((s, u) => s + u.score, 0) : (a.score + b.score) / 2, subScores, scoringDetails, comment: `${a.comment || ''}\n${b.comment || ''}`, dualEval: { result: 'average', a, b } };
+    const mergedComment = a.comment && b.comment && a.comment.trim() !== b.comment.trim()
+      ? `【主评（${a.score}分）】\n${a.comment}\n【复评（${b.score}分）】\n${b.comment}`
+      : (a.comment || b.comment || '');
+    const result = { ...a, ...(mergedAudit ? { policyAudit: mergedAudit } : {}), recognitionWarning: readingWarning, formatWarning: remainingFormatWarnings.join('\n') || undefined, formatNote, score: subScores.length ? subScores.reduce((s, u) => s + u.score, 0) : (a.score + b.score) / 2, subScores, scoringDetails, comment: mergedComment, dualEval: { result: 'average', a, b } };
     return finish(validateResult(result, config));
   }
-  const verdict = await call(dual.arbitration, appendPrompt(dualPrompt, `本次触发原因：${repairedTotalNeedsArbitration ? '模型返回的总分与完整分项合计不一致' : readingWarning ? '识别存疑' : '评分分歧或评分明细不完整'}。请仅依据原始答卷图片、题目及评分标准独立重新识别和逐项评分，合计你自己的总分，不得平均或推测其他模型评分。`),'仲裁', true);
+  const verdict = await call(dual.arbitration, appendPrompt(dualPrompt, `本次触发原因：${repairedTotalNeedsArbitration ? '模型返回的总分与完整分项合计不一致' : policyNeedsArbitration ? '主评或复评存在未消除的评分自洽或口径冲突' : readingWarning ? '识别存疑' : '评分分歧或评分明细不完整'}。请仅依据原始答卷图片、题目及评分标准独立重新识别和逐项评分，合计你自己的总分，不得平均或推测其他模型评分。`),'仲裁', true);
   if (needsDetails && !verdict.scoringDetails?.length) {
     const error = Error('客观题仲裁模型未返回逐项评分明细，已停止；不能仅按总分继续');
     error.modelResponse = { model: dual.arbitration.model, rawResponse: verdict.rawResponse }; throw error;
@@ -262,8 +346,9 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
   const tripleSame = a.score === b.score && a.score === verdict.score &&
     match(a.subScores || [], b.subScores || []) && match(a.subScores || [], verdict.subScores || []) &&
     comparable(a).length > 0 && match(comparable(a), comparable(b)) && match(comparable(a), comparable(verdict));
-  const formatWarning = repairedTotalNeedsArbitration && !verdict.formatWarning
-    ? withoutRepairedTotalWarning(a.formatWarning,b.formatWarning)
-    : [a.formatWarning,b.formatWarning,verdict.formatWarning].filter(Boolean).join(' ') || undefined;
-  return finish({ ...verdict, formatWarning, formatNote: !formatWarning ? verdict.formatNote || (repairedTotalNeedsArbitration ? '总分冲突已由仲裁模型独立重新评分；采用仲裁结果。' : undefined) : undefined, recognitionWarning: [readingWarning, verdict.recognitionWarning].filter(Boolean).join(' '), recognitionDecision: tripleSame ? 'three-way-consensus' : useArbitration && (readingWarning || verdict.recognitionWarning) ? 'arbitration' : undefined, dualEval: { result: 'arbitration', threeWayConsensus: tripleSame, a, b, verdict } });
+  const stripSuperseded = text => String(text || '').split('\n').filter(line =>
+    line && !(repairedTotalNeedsArbitration && !verdict.formatWarning && isRepairedTotalWarning(line)) && !(!verdict.policyWarning && isSupersededPolicyWarning(line))
+  ).join('\n') || undefined;
+  const formatWarning = [...new Set([stripSuperseded(a.formatWarning), stripSuperseded(b.formatWarning), verdict.formatWarning].filter(Boolean).flatMap(w => w.split('\n')))].join('\n') || undefined;
+  return finish({ ...verdict, formatWarning, formatNote: !formatWarning ? verdict.formatNote || (repairedTotalNeedsArbitration ? '总分冲突已由仲裁模型独立重新评分；采用仲裁结果。' : (a.policyWarning || b.policyWarning) ? '初评存在评分自洽或口径冲突，已由仲裁模型独立重新评分；采用仲裁结果。' : undefined) : undefined, recognitionWarning: [readingWarning, verdict.recognitionWarning].filter(Boolean).join(' '), recognitionDecision: tripleSame ? 'three-way-consensus' : useArbitration && (readingWarning || verdict.recognitionWarning) ? 'arbitration' : undefined, dualEval: { result: 'arbitration', threeWayConsensus: tripleSame, a, b, verdict } });
 }

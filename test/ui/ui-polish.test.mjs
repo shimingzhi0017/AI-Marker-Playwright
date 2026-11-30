@@ -10,7 +10,6 @@ import { createApp } from '../../src/server.mjs';
 
 test('UI incremental polish: metrics chips, row badges, mobile 6-col table, calibration layout, alert banner, zoom/rotate, polling stability, and shortcuts', { timeout: 60000 }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'marker-ui-polish-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
   const image = await sharp({ create: { width: 240, height: 120, channels: 3, background: '#fff' } }).png().toBuffer();
   const fixture = http.createServer((req, res) => {
@@ -52,9 +51,10 @@ test('UI incremental polish: metrics chips, row badges, mobile 6-col table, cali
     }
   });
   t.after(async () => {
-    await app.close();
     await browser.close();
+    await app.close();
     await new Promise(resolve => fixture.close(resolve));
+    fs.rmSync(root, { recursive: true, force: true });
   });
 
   // Pre-seed two history records to test badges, interactive filter chips, dialog prev/next, and mobile 6-column table

@@ -6,7 +6,7 @@ export function buildLayout() {
   const $ = id => document.getElementById(id);
   $('endpoint').closest('label').insertAdjacentHTML('afterend','<label class="wide">模型目录地址（可选）<input id="modelsEndpoint" type="url" placeholder="留空时根据模型接口地址自动推导"></label>');
   $('addProvider').insertAdjacentHTML('afterend','<button id="addProviderTemplate">从模板添加</button>');
-  document.body.insertAdjacentHTML('beforeend','<dialog id="providerTemplateDialog"><h2>选择 AI 接口模板</h2><p>仅添加官方公开接口地址和模型示例，密钥需要自行填写。模板可编辑或删除；模型可用性以账号为准。</p><div class="provider-template-grid"></div><div class="footer-actions"><button id="closeProviderTemplate">取消</button></div></dialog>');
+  document.body.insertAdjacentHTML('beforeend','<dialog id="providerTemplateDialog"><h2>选择 AI 接口模板</h2><p>点选你开通的 AI 平台即可自动填好接口地址，之后只需粘贴你自己的 API 密钥。批改答卷图片时请选择带看图（视觉）能力的模型。</p><div class="provider-template-grid"></div><div class="footer-actions"><button id="closeProviderTemplate">取消</button></div></dialog>');
   const templateGrid=document.querySelector('.provider-template-grid');
   for(const [name,template]of Object.entries(providerTemplates)){
     const button=document.createElement('button');button.dataset.providerTemplate=name;
@@ -15,7 +15,7 @@ export function buildLayout() {
     templateGrid.append(button);
   }
   $('eyebrow').hidden = true;
-  document.querySelector('.workspace-controls').insertAdjacentHTML('afterbegin','<section class="task-overview" aria-label="任务概览"><button type="button" id="toggleTaskOverview" class="task-overview-toggle" aria-expanded="true" aria-controls="workspaceCards"><span class="task-overview-heading"><strong>任务概览</strong><small>状态实时更新 · 点击切换</small></span><span class="task-overview-chevron" aria-hidden="true">⌄</span></button><div id="workspaceCards" class="workspace-cards"></div></section>');
+  document.querySelector('.workspace-controls').insertAdjacentHTML('afterbegin','<section class="task-overview" aria-label="任务概览"><button type="button" id="toggleTaskOverview" class="task-overview-toggle" aria-expanded="true" aria-controls="workspaceCards"><span class="task-overview-heading"><strong>任务概览</strong><small>点击卡片可切换不同题目的阅卷任务</small></span><span class="task-overview-chevron" aria-hidden="true">⌄</span></button><div id="workspaceCards" class="workspace-cards"></div></section>');
   const noticePopup=document.createElement('div');noticePopup.id='noticePopup';
   const closeNotice=document.createElement('button');closeNotice.id='closeNotice';closeNotice.textContent='×';closeNotice.setAttribute('aria-label','关闭提示');
   document.body.append(noticePopup);noticePopup.append($('notice'),closeNotice);
@@ -51,7 +51,7 @@ export function buildLayout() {
     <div class="task-summary-item"><span>任务状态</span><strong id="summaryTaskState" class="summary-state" data-tone="pending">待开始</strong></div>
     <div class="task-summary-item"><span>当前方案</span><strong id="summaryTaskPreset">未命名方案</strong></div>
     <div class="task-summary-item"><span>已提交</span><strong id="summaryTaskCount">0 份</strong></div>
-    <div class="task-summary-item task-summary-next"><span>下一步</span><strong id="summaryTaskNext">先完善阅卷方案</strong></div>
+    <div class="task-summary-item task-summary-next"><span>下一步</span><strong id="summaryTaskNext">先填写答案与评分标准</strong></div>
   </section>`);
   const toolbar = document.querySelector('.toolbar');
   toolbar.insertAdjacentHTML('afterbegin','<div id="readiness" class="readiness" aria-live="polite"></div>');
@@ -72,27 +72,27 @@ export function buildLayout() {
   document.querySelector('#grading > .card:last-child').classList.add('event-card');
   $('addPreset').insertAdjacentHTML('afterend','<button id="copyPreset">复制</button><button id="deletePreset" class="danger">删除</button>');
   for(const field of ['question','answer','rubric']) {
-    $(field).closest('label').insertAdjacentHTML('afterend',`<div class="field-media wide"><div id="${field}ReferenceImages" class="field-thumbnails"></div><label class="file-button small">添加说明图片<input id="${field}Upload" type="file" accept="image/png,image/jpeg,image/webp" multiple></label><button id="${field}Paste" class="small">粘贴图片</button><span class="hint">点击上方输入框后可按 Ctrl+V 粘贴图片；支持 PNG、JPG、WebP，图片随方案保存</span></div>`);
+    $(field).closest('label').insertAdjacentHTML('afterend',`<div class="field-media wide"><div id="${field}ReferenceImages" class="field-thumbnails"></div><label class="file-button small">上传图片<input id="${field}Upload" type="file" accept="image/png,image/jpeg,image/webp" multiple></label><button id="${field}Paste" class="small">粘贴截图</button><span class="hint">也可以点一下上方输入框后直接按 Ctrl+V 粘贴截图（支持 PNG、JPG、WebP）</span></div>`);
   }
-  $('addUnit').insertAdjacentHTML('afterend','<button id="detectUnits">从当前网页带入评分框</button><span id="unitTotal" class="hint"></span>');
-  $('savePreset').closest('.footer-actions').insertAdjacentHTML('beforebegin',`<details id="calibrationPanel" class="grading-enhancements"><summary><span class="grading-enhancements-title"><strong>教师校标补充</strong><span>人工改分沉淀，优先于默认宽严细节</span></span><span id="calibrationStatus" class="grading-enhancements-caption">尚未添加</span></summary><div class="grading-enhancements-body calibration-body"><label class="setting-field-wide">补充给分／免扣边界（最多2000字）<textarea id="calibrationNotes" rows="3" maxlength="2000" placeholder="例如：简写v=20-4t已体现减速，不扣分；未判断停车时间直接代入3s不得分"></textarea></label><div class="controls"><button id="loadCorrectionSuggestions" type="button">从人工改分汇总建议</button><span id="calibrationStats" class="hint"></span></div><div id="calibrationSuggestions" class="calibration-suggestions"></div></div></details><details class="grading-enhancements"><summary><span class="grading-enhancements-title"><strong>可选评分规则</strong><span>勤勉加分、空白检测</span></span><span class="grading-enhancements-caption">按需启用，未启用的规则不影响评分</span></summary><div class="grading-enhancements-body"><section class="setting-panel setting-panel-diligence"><div class="setting-panel-heading"><span class="setting-panel-icon" aria-hidden="true">+</span><div><h3>勤勉加分</h3><p>根据作答完整度与认真程度，在基础分之上少量加分。</p></div><label class="setting-switch"><input id="diligenceEnabled" type="checkbox"><span>启用</span></label></div><div class="setting-panel-content"><div class="setting-fields"><label>加分上限<input id="diligenceBonus" type="number" min="0.5" step="0.5"></label><label>衰减强度<select id="diligenceDecay"><option value="1">缓慢</option><option value="2">标准</option><option value="3">快速</option></select></label><label class="setting-field-wide">勤勉评估说明<textarea id="diligenceCriteria" rows="3" placeholder="例如：步骤完整、订正认真可适当加分；空白或敷衍作答不加分"></textarea></label></div><p class="setting-panel-note">说明会作为模型判断依据，建议写清加分与不加分的边界。</p></div></section><section class="setting-panel setting-panel-blank"><div class="setting-panel-heading"><span class="setting-panel-icon" aria-hidden="true">□</span><div><h3>空白检测</h3><p>与已确认的空白范本比对，可疑答卷仍须人工确认。</p></div><label class="setting-switch"><input id="blankEnabled" type="checkbox"><span>启用</span></label></div><div class="setting-panel-content"><div class="setting-fields setting-fields-blank"><label>范本差异阈值<input id="blankThreshold" type="number" min="0" max="1" step="0.001"></label><label class="setting-field-wide">范本状态<div id="blankStatus" class="setting-status">尚未设置空白范本</div></label></div><div class="setting-panel-footer"><p id="blankStatusHint" class="setting-panel-note"></p><button id="clearBlank" class="setting-clear-button" type="button">清除范本</button></div></div></section><p class="grading-enhancements-footnote">空白范本可在历史记录中选择已确认的空白答卷建立。</p></div></details>`);
+  $('addUnit').insertAdjacentHTML('afterend','<button id="detectUnits">自动读取网页上的打分框</button><span id="unitTotal" class="hint"></span>');
+  $('savePreset').closest('.footer-actions').insertAdjacentHTML('beforebegin',`<details id="calibrationPanel" class="grading-enhancements"><summary><span class="grading-enhancements-title"><strong>补充给分与免扣约定</strong><span>把平时改分总结的特殊规则告诉 AI，优先级高于默认宽严</span></span><span id="calibrationStatus" class="grading-enhancements-caption">尚未添加</span></summary><div class="grading-enhancements-body calibration-body"><label class="setting-field-wide">本题额外给分／免扣说明（最多 2000 字）<textarea id="calibrationNotes" rows="3" maxlength="2000" placeholder="例如：简写v=20-4t已体现减速，不扣分；未判断停车时间直接代入3s不得分"></textarea></label><div class="controls"><button id="loadCorrectionSuggestions" type="button">从我的改分记录提取常见规则</button><span id="calibrationStats" class="hint"></span></div><div id="calibrationSuggestions" class="calibration-suggestions"></div></div></details><details class="grading-enhancements"><summary><span class="grading-enhancements-title"><strong>附加功能：辛苦分、空白卷识别</strong><span>默认关闭，按需开启</span></span><span class="grading-enhancements-caption">按需启用，未启用的规则不影响评分</span></summary><div class="grading-enhancements-body"><section class="setting-panel setting-panel-diligence"><div class="setting-panel-heading"><span class="setting-panel-icon" aria-hidden="true">+</span><div><h3>勤勉加分</h3><p>学生写满了步骤但没得分时，按作答认真程度酌情给一点辛苦分。</p></div><label class="setting-switch"><input id="diligenceEnabled" type="checkbox"><span>启用</span></label></div><div class="setting-panel-content"><div class="setting-fields"><label>加分上限<input id="diligenceBonus" type="number" min="0.5" step="0.5"></label><label>高分时加分递减<select id="diligenceDecay"><option value="1">平缓（高分也能加一点）</option><option value="2">适中（得分越低加得越多）</option><option value="3">明显（只给低分卷加分）</option></select></label><label class="setting-field-wide">什么情况给辛苦分<textarea id="diligenceCriteria" rows="3" placeholder="例如：步骤完整、订正认真可适当加分；空白或敷衍作答不加分"></textarea></label></div><p class="setting-panel-note">建议写清楚给分和不给分的情况，例如“列了相关公式可加分，乱抄题干不加分”。</p></div></section><section class="setting-panel setting-panel-blank"><div class="setting-panel-heading"><span class="setting-panel-icon" aria-hidden="true">□</span><div><h3>空白检测</h3><p>先拿空白卷样本做比对；疑似空白的卷子会自动停下来让你确认，不会直接交 0 分。</p></div><label class="setting-switch"><input id="blankEnabled" type="checkbox"><span>启用</span></label></div><div class="setting-panel-content"><div class="setting-fields setting-fields-blank"><label>空白比对灵敏度（一般不用改）<input id="blankThreshold" type="number" min="0" max="1" step="0.001"></label><label class="setting-field-wide">范本状态<div id="blankStatus" class="setting-status">尚未设置空白范本</div></label></div><div class="setting-panel-footer"><p id="blankStatusHint" class="setting-panel-note"></p><button id="clearBlank" class="setting-clear-button" type="button">清除范本</button></div></div></section><p class="grading-enhancements-footnote">空白卷样本可在“历史记录”里点开任意一张确认空白的答卷来设置。</p></div></details>`);
   $('addProvider').insertAdjacentHTML('afterend','<button id="deleteProvider" class="danger">删除</button>');
   $('apiKey').insertAdjacentHTML('afterend','<button id="toggleKey" class="text-button" type="button">显示密钥</button>');
   $('modelCatalog').insertAdjacentHTML('afterend','<details><summary>手动管理模型目录</summary><div class="controls"><label>新增模型 ID<input id="newModelId"></label><button id="addModelId">添加</button></div><div id="manualModelList" class="model-list"></div></details>');
   $('addWorkflow').insertAdjacentHTML('afterend','<button id="deleteWorkflow" class="danger">删除</button>');
-  $('primaryModel').closest('label').insertAdjacentHTML('afterend','<label class="wide">主评思考深度<select id="primaryEffort"><option value="">供应商默认</option><option value="none">none</option><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option></select></label>');
+  $('primaryModel').closest('label').insertAdjacentHTML('afterend','<label class="wide">主评思考深度<select id="primaryEffort"><option value="">默认（由模型自动决定）</option><option value="none">不额外思考（最快）</option><option value="minimal">极简思考</option><option value="low">浅度思考</option><option value="medium">适中思考</option><option value="high">深度思考（复杂题推荐）</option><option value="xhigh">超深思考（最慢）</option></select></label>');
   $('secondaryModel').closest('label').insertAdjacentHTML('afterend','<label class="wide dual-control">复评思考深度<select id="secondaryEffort"></select></label>');
   $('arbitrationModel').closest('label').insertAdjacentHTML('afterend','<label class="wide dual-control">仲裁思考深度<select id="arbitrationEffort"></select></label>');
   $('secondaryEffort').innerHTML=$('primaryEffort').innerHTML;$('arbitrationEffort').innerHTML=$('primaryEffort').innerHTML;
   for(const id of ['secondaryProvider','secondaryModel','arbitrationProvider','arbitrationModel'])$(id).closest('label').classList.add('dual-control');
-  $('questionType').closest('label').insertAdjacentHTML('afterend','<p class="hint dual-control">客观题逐项比较小问得分；任意不一致或缺少明细均调用仲裁，总分相同也不能跳过。仲裁后汇总到网页评分框。主观分差阈值仅适用于主观题。</p>');
-  $('saveWorkflow').closest('.footer-actions').insertAdjacentHTML('beforebegin','<details><summary>输出与请求设置</summary><div class="form-grid"><label class="check wide"><input id="outputLimit" type="checkbox">限制模型输出长度</label><label>最大输出 Token<input id="outputTokens" type="number" min="128" step="128"></label><label>单份请求预算<input id="requestBudget" type="number" min="1" max="100"></label><label>单份评分超时（秒）<input id="gradingTimeoutSeconds" type="number" min="60" max="900" step="30"></label></div><p class="hint">主观题可适当提高超时。网络或模型输出偶发异常时程序最多自动重试一次；请求预算包括双评、仲裁和重试。</p></details>');
+  $('questionType').closest('label').insertAdjacentHTML('afterend','<p class="hint dual-control">客观题逐小问比对得分，有一问不一致就交仲裁；主观题按设定的总分差阈值决定是否取平均。主观分差设置仅适用于主观题。</p>');
+  $('saveWorkflow').closest('.footer-actions').insertAdjacentHTML('beforebegin','<details><summary>输出与请求设置</summary><div class="form-grid"><label class="check wide"><input id="outputLimit" type="checkbox">限制 AI 单次回复长度（一般不用开）</label><label>单次回复最大长度（Token）<input id="outputTokens" type="number" min="128" step="128"></label><label>每份答卷最多调用 AI 次数<input id="requestBudget" type="number" min="1" max="100"></label><label>单份答卷最长等待时间（秒）<input id="gradingTimeoutSeconds" type="number" min="60" max="900" step="30"></label></div><p class="hint">大题步骤较多时可适当调长等待时间。遇到网络波动会自动重试一次；最多调用次数包含主评、复评、仲裁和重试。</p></details>');
   $('history').querySelector('.card-heading h2').textContent='记录列表';
   $('historyRows').closest('.table-wrap').insertAdjacentHTML('beforebegin','<div class="controls history-filter"><label>查找记录<input id="historySearch" placeholder="答卷编号、学生编号、题号或评分内容"></label><label>状态<select id="historyFilter"><option value="">全部状态</option><option value="review">待确认</option><option value="filled">已填分</option><option value="submitted">已提交</option><option value="paused">已暂停</option><option value="uncertain">提交待核对</option></select></label><span id="historyCount" class="hint"></span></div><section id="historyMetrics" class="history-metrics" aria-label="本任务评阅指标" hidden></section>');
   $('historyRows').closest('.table-wrap').insertAdjacentHTML('afterend','<div class="controls history-pagination"><label>每页<select id="historyPageSize"><option value="25">25 条</option><option value="50" selected>50 条</option><option value="100">100 条</option></select></label><button id="historyPrev" type="button">上一页</button><span id="historyPage" class="hint"></span><button id="historyNext" type="button">下一页</button></div>');
   $('dualSummary').insertAdjacentHTML('afterend','<div id="resultDetails" class="history-readable"></div>');
   $('historyJson').insertAdjacentHTML('beforebegin','<div id="historyReadable" class="history-readable"></div>');
-  const rawDetails=document.createElement('details');rawDetails.innerHTML='<summary>技术记录</summary>';$('historyJson').before(rawDetails);rawDetails.append($('historyJson'));
+  const rawDetails=document.createElement('details');rawDetails.innerHTML='<summary>查看底层原始数据（排查问题用）</summary>';$('historyJson').before(rawDetails);rawDetails.append($('historyJson'));
   const historyDialog=document.createElement('dialog');historyDialog.id='historyDialog';historyDialog.setAttribute('aria-labelledby','historyDialogTitle');
   historyDialog.innerHTML='<div class="history-dialog-heading"><h2 id="historyDialogTitle">评阅详情</h2><div class="history-dialog-actions"><button id="historyRecordPrev" type="button" class="small" title="上一份记录 (←)">← 上一份</button><button id="historyRecordNext" type="button" class="small" title="下一份记录 (→)">下一份 →</button><button id="closeHistory" aria-label="关闭评阅详情">×</button></div></div>';
   document.body.append(historyDialog);$('historyDetail').querySelector('h2').remove();historyDialog.append($('historyDetail'));
@@ -129,7 +129,7 @@ export function buildLayout() {
   sidebar.insertBefore(taskHeading,asideNote);sidebar.insertBefore(topNav,asideNote);
   const models=$('models'), grid=models.querySelector('.grid'), cards=[...grid.children];
   const workflowSection=document.createElement('section');workflowSection.id='workflows';workflowSection.className='tab';workflowSection.hidden=true;workflowSection.append(cards[1]);models.after(workflowSection);$('grading').append(models.lastElementChild);
-  const sharedHint=document.createElement('p');sharedHint.className='hint';sharedHint.textContent='模型供应商、接口地址、密钥和模型目录适用于所有任务。修改后从下一轮阅卷生效。';cards[0].prepend(sharedHint);
+  const sharedHint=document.createElement('p');sharedHint.className='hint';sharedHint.textContent='这里添加的 AI 平台、密钥和模型列表，所有阅卷任务都能共用，修改后从下一份答卷生效。';cards[0].prepend(sharedHint);
   $('presetSelect').closest('.controls').hidden=true;
   $('workflowSelect').closest('.controls').hidden=true;
   $('presetWorkflow').closest('label').hidden=true;
@@ -137,14 +137,14 @@ export function buildLayout() {
   
   $('presets').classList.add('settings-page');$('presets').querySelector('.card').classList.add('preset-shell');
   $('presets').querySelector('h2').textContent='方案内容';
-  $('presets').querySelector('h2').insertAdjacentHTML('afterend','<p class="page-context">先完善题目内容，再设置评分方式。右侧预览会随输入实时更新。</p>');
+  $('presets').querySelector('h2').insertAdjacentHTML('afterend','<p class="page-context">依次填写题目、参考答案和评分标准（可直接粘贴截图），右侧可实时查看公式和排版效果。</p>');
   const scoringBase=document.createElement('div');scoringBase.className='scoring-base';
   $('maxScore').closest('label').firstChild.textContent='题目总分';$('roundStep').closest('label').firstChild.textContent='得分步长';
   $('roundStep').step='0.1';
   scoringBase.append($('maxScore').closest('label'),$('roundStep').closest('label'));
-  scoringBase.insertAdjacentHTML('beforeend','<p class="hint">总分和步长与 AI 生成标准共用。步长为 1 时按整分给分，为 0.5 时允许半分。</p>');
+  scoringBase.insertAdjacentHTML('beforeend','<p class="hint">总分和步长会与“AI生成评分标准”保持同步。步长填 1 只给整分，填 0.5 允许给半分。</p>');
   $('rubric').closest('label').after(scoringBase);
-  const scoringAdvanced=document.createElement('details');scoringAdvanced.id='scoringAdvanced';scoringAdvanced.className='advanced-settings';scoringAdvanced.open=false;scoringAdvanced.innerHTML='<summary>网页评分框与分数取整</summary><p class="hint">这里设置网页接收分数的输入框，不是评分标准中的小问。只有网页有多个评分框时才需要添加；单个总分框可留空。</p>';
+  const scoringAdvanced=document.createElement('details');scoringAdvanced.id='scoringAdvanced';scoringAdvanced.className='advanced-settings';scoringAdvanced.open=false;scoringAdvanced.innerHTML='<summary>高级：网页有多个打分框 / 小数取整规则</summary><p class="hint">只有当阅卷网页上同时有多个打分输入框（例如每小问单独打分）时才需要在这里添加；如果网页上只有一个总分框，保持空白即可。</p>';
   const unitHeading=$('unitRows').previousElementSibling.previousElementSibling;
   const unitHint=$('unitRows').previousElementSibling;
   scoringAdvanced.append($('roundMethod').closest('label'),unitHeading,unitHint,$('unitRows'),$('addUnit'),$('detectUnits'),$('unitTotal'));
@@ -159,7 +159,7 @@ export function buildLayout() {
   const workflowForm=$('primaryProvider').closest('.form-grid');
   const workflowLayout=document.createElement('div');workflowLayout.className='workflow-layout';workflowForm.before(workflowLayout);
   const modelPanels={};
-  for(const [prefix,title,description] of [['primary','主评','首次识别与评分'],['secondary','复评','独立评分，核对分歧'],['arbitration','仲裁','处理评分分歧或识别疑点']]){
+  for(const [prefix,title,description] of [['primary','主评','负责第一遍看卷和打分'],['secondary','复评','独立再改一遍，核对主评打分是否稳妥'],['arbitration','仲裁','前两个模型打分不一致或字迹存疑时，由它最终拍板']]){
     const panel=document.createElement('section');panel.className='workflow-panel';panel.id=prefix+'Panel';
     panel.innerHTML='<h3>'+title+'</h3><p class="hint">'+description+'</p><div class="form-grid"></div>';
     const grid=panel.querySelector('.form-grid');for(const suffix of ['Provider','Model'])grid.append($(prefix+suffix).closest('label'));
@@ -168,40 +168,40 @@ export function buildLayout() {
   }
   const rules=document.createElement('section');rules.className='workflow-rules';rules.innerHTML='<h3>复评与存疑处理</h3><div class="form-grid"></div>';
   const rulesGrid=rules.querySelector('.form-grid');rulesGrid.append($('dual').closest('label'),$('questionType').closest('label'),$('threshold').closest('label'));
-  rulesGrid.insertAdjacentHTML('beforeend','<label class="wide">模型无法确认书写时<select id="recognitionPolicy"><option value="manual">交由人工确认</option><option value="arbitration">调用仲裁，按仲裁分数继续</option></select></label><p class="hint wide">有疑点时调用第三模型；三评总分及逐项分数一致则直接采用一致分数。三评不一致时，人工确认：暂停自动提交；按仲裁给分：采用仲裁有效分数。仲裁仍存疑时也采用其有效分数，保留疑点供审查。提交仍遵循当前运行模式，仲裁失败或分数无效时暂停。</p>');
+  rulesGrid.insertAdjacentHTML('beforeend','<label class="wide">看不清学生字迹时<select id="recognitionPolicy"><option value="manual">暂停下来交由我人工确认（更稳妥）</option><option value="arbitration">交给仲裁模型定分并继续批改</option></select></label><p class="hint wide">遇到字迹存疑会请第三个模型一起判断；三个模型结果一致就直接给分，仍不一致时按你选的方式暂停或由仲裁定分。</p>');
   const ruleHint=workflowForm.querySelector('p.hint');if(ruleHint){ruleHint.classList.add('wide');rulesGrid.append(ruleHint);}workflowLayout.after(rules);
 
   rules.querySelector('h3').textContent='复评与疑点处理';
   rulesGrid.classList.add('review-policy-grid');
   const toggle=$('dual').closest('label');toggle.classList.add('review-toggle');
-  const toggleText=document.createElement('span');toggleText.innerHTML='<strong>双模型复评</strong><small>两次独立评分，按题型规则判断是否需要仲裁</small>';
+  const toggleText=document.createElement('span');toggleText.innerHTML='<strong>双模型复评</strong><small>让两个 AI 各自独立批改，再按规则核对分差</small>';
   for(const node of [...toggle.childNodes])if(node.nodeType===Node.TEXT_NODE)node.remove();toggle.append(toggleText);
   const comparison=document.createElement('div');comparison.className='policy-card dual-control';
   comparison.innerHTML='<div class="policy-card-heading"><span class="policy-number">01</span><h4>分数一致性</h4></div><p class="hint">选择客观逐项核对，或主观总分差阈值。</p>';
   comparison.append($('questionType').closest('label'),$('threshold').closest('label'));
   const comparisonNote=document.createElement('p');comparisonNote.id='comparisonPolicyNote';comparisonNote.className='policy-note';comparison.append(comparisonNote);
   const recognition=document.createElement('div');recognition.className='policy-card dual-control';
-  recognition.innerHTML='<div class="policy-card-heading"><span class="policy-number">02</span><h4>书写识别疑点</h4></div><p class="hint">模型无法确认书写时，选择后续处理方式。</p>';
+  recognition.innerHTML='<div class="policy-card-heading"><span class="policy-number">02</span><h4>书写识别疑点</h4></div><p class="hint">看不清学生字迹时，决定停下来人工确认还是交给仲裁。</p>';
   const recognitionField=$('recognitionPolicy').closest('label');recognitionField.classList.remove('wide');recognition.append(recognitionField);
   const recognitionNote=document.createElement('p');recognitionNote.id='recognitionPolicyNote';recognitionNote.className='policy-note';recognition.append(recognitionNote);
   for(const hint of [...rulesGrid.querySelectorAll(':scope > p.hint')])hint.remove();
   rulesGrid.append(comparison,recognition);
-  const safeguards=document.createElement('details');safeguards.className='policy-explanation';safeguards.innerHTML='<summary>查看完整处理规则</summary><ul><li>客观题逐项比较；任意分歧或缺少明细都调用仲裁，总分相同也不能跳过。</li><li>主观题总分差在设定阈值内时取平均，超出时调用仲裁。</li><li>识别有疑点时调用第三模型；三评总分及逐项一致时直接采用一致分数。</li><li>三评不一致时，按所选方式转人工或采用有效仲裁分数；疑点仍保留供审查。</li><li>提交遵循当前运行模式；仲裁失败或分数无效时暂停。</li></ul>';safeguards.classList.add('dual-control');rules.append(safeguards);
+  const safeguards=document.createElement('details');safeguards.className='policy-explanation';safeguards.innerHTML='<summary>查看完整处理规则</summary><ul><li>客观题逐小问核对：只要有一处小问得分不一致，就算总分碰巧相同也会请仲裁模型重判。</li><li>主观题看总分差：两个模型分差在允许范围内直接取平均，超出范围就请仲裁模型重判。</li><li>遇到字迹潦草拿不准时会自动请第三模型一起看；三个模型总分和小问分都一致就直接采用。</li><li>如果三个模型看法仍不一致，就按你选的方式暂停等你确认，或采用仲裁分继续往下批（存疑记录都会保留）。</li><li>一旦仲裁调用失败或返回分数异常，程序都会自动暂停，不会乱填分。</li></ul>';safeguards.classList.add('dual-control');rules.append(safeguards);
   $('saveWorkflow').textContent='保存评分设置';
   const workflowCard=$('workflows').querySelector('.card');
   const workflowHeading=workflowCard.querySelector('h2');
-  workflowHeading.after(Object.assign(document.createElement('section'),{id:'workflowStatus',className:'workflow-status',innerHTML:'<div><span>主评模型</span><strong id="workflowStatusPrimary">待配置</strong></div><div><span>复评 / 仲裁</span><strong id="workflowStatusDual">未启用</strong></div><div><span>题型规则</span><strong id="workflowStatusType">主观题 · 分差 2 分</strong></div><div><span>请求预算</span><strong id="workflowStatusBudget">6 次</strong></div>'}));
+  workflowHeading.after(Object.assign(document.createElement('section'),{id:'workflowStatus',className:'workflow-status',innerHTML:'<div><span>主评模型</span><strong id="workflowStatusPrimary">待配置</strong></div><div><span>复评 / 仲裁</span><strong id="workflowStatusDual">未启用</strong></div><div><span>题型规则</span><strong id="workflowStatusType">主观题 · 分差 2 分</strong></div><div><span>调用上限</span><strong id="workflowStatusBudget">6 次</strong></div>'}));
   const dualSection=document.createElement('section');dualSection.className='workflow-section workflow-dual-section';
-  dualSection.innerHTML='<div class="section-heading compact"><div><h2>双模型复评</h2><p>开启后由主评和复评独立评分；出现分歧或识别疑点时再调用仲裁。</p></div></div>';
+  dualSection.innerHTML='<div class="section-heading compact"><div><h2>双模型复评</h2><p>开启后由两个模型各自独立打分；遇到分差过大或字迹看不清时，自动请第三个仲裁模型拍板。</p></div></div>';
   dualSection.append(toggle);
   workflowLayout.insertBefore(dualSection,modelPanels.secondary);
   const questionSection=document.createElement('section');questionSection.className='workflow-section workflow-rule-section';
-  questionSection.innerHTML='<div class="section-heading compact"><div><h2>题型规则</h2><p>客观题逐项核对；主观题在阈值内取平均。双模型关闭时此规则不生效。</p></div></div>';
+  questionSection.innerHTML='<div class="section-heading compact"><div><h2>题型规则</h2><p>客观题要求每小问得分一致；主观题在允许分差内取平均分（未开启双模型复评时不生效）。</p></div></div>';
   const questionGrid=document.createElement('div');questionGrid.className='workflow-field-grid';
   questionGrid.append($('questionType').closest('label'),$('threshold').closest('label'));
   questionSection.append(questionGrid,comparisonNote);workflowLayout.append(questionSection);
   const conflictSection=document.createElement('section');conflictSection.className='workflow-section workflow-rule-section';
-  conflictSection.innerHTML='<div class="section-heading compact"><div><h2>冲突处理规则</h2><p>出现评分分歧或书写识别疑点时，决定继续自动处理还是交由人工确认。</p></div></div>';
+  conflictSection.innerHTML='<div class="section-heading compact"><div><h2>字迹存疑与分歧处理</h2><p>当 AI 看不清学生写的字或模型间仍有分歧时，决定停下来等你确认还是按仲裁结果继续。</p></div></div>';
   const conflictGrid=document.createElement('div');conflictGrid.className='workflow-field-grid';
   conflictGrid.append(recognitionField,recognitionNote);conflictSection.append(conflictGrid,safeguards);workflowLayout.append(conflictSection);
   comparison.remove();recognition.remove();rules.remove();workflowForm.hidden=true;
@@ -213,7 +213,7 @@ export function buildLayout() {
   browserStep.innerHTML=`<div class="launch-pane-heading"><h2>连接阅卷页面</h2><span id="browserStatus" class="connection-status">未连接</span></div>
     <p id="browserGuide" class="launch-helper">打开浏览器，登录网站并进入阅卷页面。</p><div class="actions browser-actions"></div>
     <div class="page-check-result" aria-live="polite"><div class="check-result-heading"><strong id="checkTitle">等待页面检查</strong></div>
-    <div id="checkMetrics" class="check-metrics" hidden><div><strong id="checkImages">—</strong><span>答卷图片</span></div><div><strong id="checkUnits">—</strong><span>评分框</span></div><div><strong id="checkIdentity">—</strong><span>答卷 ID</span></div></div>
+    <div id="checkMetrics" class="check-metrics" hidden><div><strong id="checkImages">—</strong><span>答卷图片</span></div><div><strong id="checkUnits">—</strong><span>打分框</span></div><div><strong id="checkIdentity">—</strong><span>答卷编号</span></div></div>
     <p id="checkError" class="check-error" hidden></p></div>`;
   browserStep.querySelector('.actions').append($('open'),$('diagnose'));
   browserStep.querySelector('.page-check-result').append($('diagnosis'));
@@ -222,7 +222,7 @@ export function buildLayout() {
   const runtimeControls=runtime.querySelector('.controls');runtimeControls.className='runtime-controls';
   const modeLabel=$('mode').closest('label');modeLabel.hidden=true;
   const modeChoices=document.createElement('fieldset');modeChoices.className='mode-choices';modeChoices.innerHTML='<legend>提交方式</legend>';
-  for(const [value,title,description] of [['trial','人工确认','查看每份结果，由你确认提交'],['normal','倒计时提交','5 秒后提交，可随时拦停'],['unattended','无人值守','连续评分和提交，异常时暂停']]){
+  for(const [value,title,description] of [['trial','人工确认','每批完一份停下来，由你核对后再填分或提交'],['normal','倒计时提交','批完倒计时 5 秒自动提交，随时可按 Esc 或点暂停拦停'],['unattended','无人值守','全程自动连续批改并提交，遇到存疑卷自动停下等你处理']]){
     const label=document.createElement('label');label.className='mode-choice';
     const radio=document.createElement('input');radio.type='radio';radio.name='runMode';radio.value=value;
     const copy=document.createElement('span');const strong=document.createElement('strong');strong.textContent=title;
@@ -240,7 +240,7 @@ export function buildLayout() {
   $('saveMode').textContent='保存设置';runtimeFooter.append($('saveMode'));runtime.append(runtimeFooter);
   const columns=document.createElement('div');columns.className='launch-columns';columns.append(browserStep,runtime);toolbar.prepend(columns);
   const checklist=document.createElement('section');checklist.id='launchChecklist';checklist.className='launch-checklist';checklist.setAttribute('aria-label','开始阅卷准备状态');checklist.setAttribute('aria-live','polite');
-  checklist.innerHTML='<div class="section-heading compact"><div><h2>准备状态</h2><p>五项都完成后即可开始；点击未完成项可直接前往处理。</p></div></div><div class="checklist-grid"><button type="button" class="check-item" data-check="preset"><span class="check-index">1</span><span class="check-copy"><strong>阅卷方案</strong><small>题目、参考答案与评分标准</small></span><span class="check-state">待设置</span></button><button type="button" class="check-item" data-check="scoring"><span class="check-index">2</span><span class="check-copy"><strong>评分设置</strong><small>主评模型与复评规则</small></span><span class="check-state">待设置</span></button><button type="button" class="check-item" data-check="browser"><span class="check-index">3</span><span class="check-copy"><strong>浏览器</strong><small>打开并登录专用浏览器</small></span><span class="check-state">未连接</span></button><button type="button" class="check-item" data-check="page"><span class="check-index">4</span><span class="check-copy"><strong>页面检查</strong><small>识别答卷图片与评分框</small></span><span class="check-state">待检查</span></button><button type="button" class="check-item" data-check="mode"><span class="check-index">5</span><span class="check-copy"><strong>运行模式</strong><small>确认提交方式与份数</small></span><span class="check-state">人工确认</span></button></div>';
+  checklist.innerHTML='<div class="section-heading compact"><div><h2>准备状态</h2><p>下面 5 项都就绪后即可开始阅卷；点击未完成项可直接跳转过去设置。</p></div></div><div class="checklist-grid"><button type="button" class="check-item" data-check="preset"><span class="check-index">1</span><span class="check-copy"><strong>阅卷方案</strong><small>填好题目、答案和评分标准</small></span><span class="check-state">待设置</span></button><button type="button" class="check-item" data-check="scoring"><span class="check-index">2</span><span class="check-copy"><strong>评分设置</strong><small>选好批改用的 AI 模型</small></span><span class="check-state">待设置</span></button><button type="button" class="check-item" data-check="browser"><span class="check-index">3</span><span class="check-copy"><strong>浏览器</strong><small>打开并登录阅卷网站</small></span><span class="check-state">未连接</span></button><button type="button" class="check-item" data-check="page"><span class="check-index">4</span><span class="check-copy"><strong>页面检查</strong><small>确认能认出答卷和打分框</small></span><span class="check-state">待检查</span></button><button type="button" class="check-item" data-check="mode"><span class="check-index">5</span><span class="check-copy"><strong>运行模式</strong><small>选好人工确认或自动提交</small></span><span class="check-state">人工确认</span></button></div>';
   toolbar.prepend(checklist);
   $('readiness').hidden=true;
   checklist.addEventListener('click',event=>{
@@ -263,12 +263,12 @@ export function buildLayout() {
   const backupMenu=document.createElement('details');backupMenu.className='export-menu';backupMenu.innerHTML='<summary>配置备份</summary>';
   const backupOptions=document.createElement('div');backupOptions.className='export-options';
   const importControl=$('importFile').closest('label');importControl.before(backupMenu);backupOptions.append(importControl,$('exportConfig'));backupMenu.append(backupOptions);
-  $('presets').querySelector('p.hint').textContent='直接设置当前任务的参考答案和评分标准。配置备份用于迁移和恢复，旧方案与工作流数据继续保留。';
+  $('presets').querySelector('p.hint').textContent='在这里设置本题的参考答案与评分标准；右上角“配置备份”可导入或导出整套设置。';
   const providerCard=$('providerSelect').closest('.card');
   providerCard.querySelector('h2').textContent='模型供应商';
   const providerForm=$('endpoint').closest('.form-grid');
   $('endpoint').placeholder='https://你的接口域名/v1';
-  $('endpoint').closest('label').insertAdjacentHTML('beforeend','<span class="hint">填写基础地址，软件按协议自动补充请求路径。OpenAI兼容接口通常以 /v1 结尾；其他供应商使用其提供的基础路径。完整接口地址也可使用。</span>');
+  $('endpoint').closest('label').insertAdjacentHTML('beforeend','<span class="hint">填平台提供的 API 地址即可（一般以 /v1 结尾；直接点“从模板添加”最省事）。</span>');
   const providerDialog=document.createElement('section');providerDialog.id='providerDialog';providerDialog.hidden=true;providerDialog.setAttribute('aria-labelledby','providerDialogTitle');
   providerDialog.innerHTML='<div class="image-dialog-heading"><h2 id="providerDialogTitle">编辑接口</h2><button id="closeProvider">关闭</button></div>';
   providerCard.append(providerDialog);providerDialog.append(providerForm);
@@ -279,7 +279,7 @@ export function buildLayout() {
   providerCard.querySelector('.controls').after(providerSummary);
   providerSummary.insertAdjacentHTML('afterend','<div class="actions"><button id="editProvider" class="primary">编辑接口</button><button id="viewProviderModels">查看模型目录</button></div>');
   const globalOverview=document.createElement('section');globalOverview.id='globalOverview';globalOverview.className='global-overview';globalOverview.setAttribute('aria-label','全局设置概览');
-  globalOverview.innerHTML='<div class="section-heading compact"><div><h2>全局设置</h2><p>接口、模型目录、请求参数与异常提醒适用于所有任务。</p></div></div><div class="global-overview-grid"><button type="button" data-global-target="provider"><span>AI 接口</span><strong id="globalProviderStatus">待配置</strong></button><button type="button" data-global-target="models"><span>模型目录</span><strong id="globalModelStatus">0 个模型</strong></button><button type="button" data-global-target="request"><span>通用请求设置</span><strong id="globalRequestStatus">6 次 · 10 分钟</strong></button><button type="button" data-global-target="alerts"><span>通用异常提醒</span><strong id="globalAlertStatus">弹窗与声音</strong></button></div>';
+  globalOverview.innerHTML='<div class="section-heading compact"><div><h2>全局设置</h2><p>这里填好的 AI 接口和模型列表，所有阅卷任务都能直接共用。</p></div></div><div class="global-overview-grid"><button type="button" data-global-target="provider"><span>AI 接口</span><strong id="globalProviderStatus">待配置</strong></button><button type="button" data-global-target="models"><span>模型目录</span><strong id="globalModelStatus">0 个模型</strong></button><button type="button" data-global-target="request"><span>调用次数与超时</span><strong id="globalRequestStatus">6 次 · 10 分钟</strong></button><button type="button" data-global-target="alerts"><span>异常弹窗与声音</span><strong id="globalAlertStatus">弹窗与声音</strong></button></div>';
   $('models').prepend(globalOverview);
   globalOverview.addEventListener('click',event=>{
     const button=event.target.closest('[data-global-target]');if(!button)return;
@@ -295,15 +295,21 @@ export function buildLayout() {
     }
   });
   const modelDialog=document.createElement('dialog');modelDialog.id='providerModelsDialog';modelDialog.innerHTML='<div class="image-dialog-heading"><h2>模型目录</h2><button id="closeProviderModels">关闭</button></div>';
-  document.body.append(modelDialog);modelDialog.append($('modelCatalog'),$('fetchModels'),$('manualModelList'));
-  const modelAdd=document.createElement('div');modelAdd.className='controls';modelAdd.append($('newModelId').closest('label'),$('addModelId'));modelDialog.append(modelAdd);
+  const modelToolbar=document.createElement('div');modelToolbar.className='provider-models-toolbar';
+  const modelSummary=document.createElement('div');modelSummary.className='provider-models-summary';
+  modelSummary.append($('modelCatalog'),$('fetchModels'));
+  const modelSearchRow=document.createElement('div');modelSearchRow.className='provider-models-search';
+  modelSearchRow.innerHTML='<input id="providerModelSearch" type="search" placeholder="输入关键词筛选模型（如 flash、vl、pro）" autocomplete="off" aria-label="筛选模型目录"><span id="providerModelCount" class="hint"></span>';
+  modelToolbar.append(modelSummary,modelSearchRow);
+  document.body.append(modelDialog);modelDialog.append(modelToolbar,$('manualModelList'));
+  const modelAdd=document.createElement('div');modelAdd.className='controls provider-models-add';modelAdd.append($('newModelId').closest('label'),$('addModelId'));modelDialog.append(modelAdd);
   providerCard.querySelectorAll('details').forEach(d=>{if(!providerDialog.contains(d))d.remove();});
   providerCard.querySelectorAll('p.hint').forEach((p,i)=>{if(i>0)p.remove();});
   $('editProvider').onclick=()=>{ $('providerDialogTitle').textContent='编辑接口 · '+$('providerSelect').value;$('apiKey').type='password';providerDialog.hidden=false;$('editProvider').setAttribute('aria-expanded','true');$('endpoint').focus();providerDialog.scrollIntoView({block:'nearest',behavior:'smooth'});};
   $('editProvider').setAttribute('aria-controls','providerDialog');$('editProvider').setAttribute('aria-expanded','false');
   $('closeProvider').onclick=()=>{providerDialog.hidden=true;$('editProvider').setAttribute('aria-expanded','false');$('editProvider').focus();};
   providerDialog.addEventListener('keydown',event=>{if(event.key==='Escape'){$('closeProvider').click();event.stopPropagation();}});
-  $('viewProviderModels').onclick=()=>modelDialog.showModal();$('closeProviderModels').onclick=()=>modelDialog.close();
+  $('viewProviderModels').onclick=()=>{if($('providerModelSearch'))$('providerModelSearch').value='';$('providerModelSearch')?.dispatchEvent(new Event('input'));modelDialog.showModal();};$('closeProviderModels').onclick=()=>modelDialog.close();
 }
 
 export function createEnhancements({getConfig,save,action,markDirty,renderPreset,renderUnits,renderProvider,renderWorkflow,getSnapshot,api,refreshSettings,notice}) {
@@ -346,17 +352,17 @@ export function createEnhancements({getConfig,save,action,markDirty,renderPreset
     const panel=$('resultPanel');if(!panel||panel.dataset.layoutReady)return;panel.dataset.layoutReady='1';
     const total=panel.querySelector('.score-total'),scores=$('scores'),commentPreview=$('commentPreview'),commentEditor=$('commentEditor'),ocr=$('ocr'),dualSummary=$('dualSummary'),details=$('resultDetails'),correction=$('correction').closest('label'),submitHint=$('submitHint'),actions=panel.querySelector('.review-actions'),raw=panel.querySelector('details:last-child');
     const banner=document.createElement('div');banner.id='resultAlertBanner';banner.className='result-alert-banner';banner.setAttribute('role','status');banner.hidden=true;
-    const saveRuleWrap=document.createElement('label');saveRuleWrap.className='check';saveRuleWrap.innerHTML='<input id="saveCorrectionRule" type="checkbox">将改分原因沉淀为本题校标补充（下份生效）';
+    const saveRuleWrap=document.createElement('label');saveRuleWrap.className='check';saveRuleWrap.innerHTML='<input id="saveCorrectionRule" type="checkbox">记住这条改分原因，下一份起按同样标准批改';
     const section=(title,...children)=>{const node=document.createElement('section');node.className='result-section';node.innerHTML=`<h3>${title}</h3>`;node.append(...children);return node;};
-    const modelLine=document.createElement('p');modelLine.id='modelStatusText';modelLine.className='result-note';modelLine.textContent='主评模型结果已返回，可查看下方明细。';
+    const modelLine=document.createElement('p');modelLine.id='modelStatusText';modelLine.className='result-note';modelLine.textContent='AI 评分已完成，可在下方核对每小问得分与评语。';
     const roleProgress=document.createElement('div');roleProgress.id='modelRoleProgress';roleProgress.className='model-role-progress';roleProgress.hidden=true;
     total.querySelector('span').textContent='总分';
     actions.replaceChildren($('submit'),$('fill'),$('stopReview'));
     $('fill').classList.remove('primary');$('fill').classList.add('secondary');
     $('submit').classList.add('primary');$('stopReview').classList.remove('danger');$('stopReview').classList.add('warning');
-    const shortcutHint=document.createElement('p');shortcutHint.className='shortcut-hint';shortcutHint.textContent='快捷键：Ctrl+Enter 确认提交/只填分 · Alt+F 只填分 · Esc 暂停倒计时';
+    const shortcutHint=document.createElement('p');shortcutHint.className='shortcut-hint';shortcutHint.textContent='快捷键：Ctrl+Enter 确认提交／只填入网页 · Alt+F 只填入网页 · Esc 暂停倒计时';
     const submitSection=section('提交操作',correction,saveRuleWrap,submitHint,actions,shortcutHint);submitSection.classList.add('review-submit-section');
-    raw.classList.add('result-raw');raw.querySelector('summary').textContent='模型原始结果与计算详情';
+    raw.classList.add('result-raw');raw.querySelector('summary').textContent='查看 AI 返回的原始数据（排查问题用）';
     panel.replaceChildren(banner,total,section('分项得分',scores),section('评分依据',commentPreview,commentEditor),section('识别内容',ocr),section('模型状态',modelLine,roleProgress,dualSummary),section('异常提示与评分明细',details),submitSection,raw);
     $('resultEmpty')?.insertAdjacentHTML('afterend','<div id="gradingLiveProgress" class="model-role-progress" aria-live="polite" hidden></div>');
   }
@@ -430,9 +436,20 @@ export function createEnhancements({getConfig,save,action,markDirty,renderPreset
       return btn;
     }));
   }));
-  function preset() {const p=getConfig().presets[$('presetSelect').value];for(const field of ['question','answer','rubric']){images[field]=structuredClone(p[field]?.images||[]);media(field);}if($('calibrationNotes'))$('calibrationNotes').value=p.calibrationNotes||'';syncCalibrationStatus();if($('calibrationStats'))$('calibrationStats').textContent='';if($('calibrationSuggestions'))$('calibrationSuggestions').replaceChildren();const d=p.scoring?.diligence||{};$('diligenceEnabled').checked=!!d.enabled;$('diligenceBonus').value=d.maxBonus??3;$('diligenceDecay').value=d.decayPower??2;$('diligenceCriteria').value=d.criteria||'';$('blankEnabled').checked=!!p.blankDetection?.enabled;$('blankThreshold').value=p.blankDetection?.threshold??0.01;const blankStatus=$('blankStatus'),blankHint=$('blankStatusHint');if(p.blankDetection?.reference?.length){blankStatus.textContent=`已保存 ${p.blankDetection.reference.length} 个范本特征`;blankStatus.classList.add('has-reference');blankHint.textContent='范本已就绪，可随时启用或清除。';}else{blankStatus.textContent='尚未设置空白范本';blankStatus.classList.remove('has-reference');blankHint.textContent='启用后将交给模型评分，并要求人工确认。';}syncSettingPanels();}
-  function applyPreset(p) {for(const field of ['question','answer','rubric']){if(images[field]?.length || typeof p[field]==='object')p[field]={...(typeof p[field]==='object'?p[field]:{text:p[field]}),images:structuredClone(images[field]||[])};}const notes=$('calibrationNotes')?.value.trim()||'';if(notes)p.calibrationNotes=notes;else delete p.calibrationNotes;p.scoring.strictness=$('gradingStrictness').value;p.scoring.diligence={...p.scoring.diligence,enabled:$('diligenceEnabled').checked,maxBonus:Number($('diligenceBonus').value),decayPower:Number($('diligenceDecay').value),criteria:$('diligenceCriteria').value};p.blankDetection={...p.blankDetection,enabled:$('blankEnabled').checked,threshold:Number($('blankThreshold').value)};}
-  function provider() {const p=getConfig().providers[$('providerSelect').value] || {};const summary=$('providerSummary');summary.replaceChildren();const empty=!Object.keys(getConfig().providers).length;for(const id of ['editProvider','viewProviderModels','deleteProvider'])$(id).disabled=empty;if(empty){summary.textContent='尚未添加模型供应商，点击新建开始配置。';$('manualModelList').replaceChildren();return;}for(const [label,value] of [['接口状态',p.endpoint&&(p.apiKey||p.apiKeyEnv)?'已配置':'待配置'],['协议',{chat:'Chat Completions',responses:'Responses',gemini:'Gemini 原生'}[p.protocol||'chat']],['模型目录',`${(p.models||[]).length} 个模型`]]){const item=document.createElement('div'),title=document.createElement('span'),text=document.createElement('strong');title.textContent=label;text.textContent=value;item.append(title,text);summary.append(item);}$('manualModelList').replaceChildren(...(p.models||[]).map(id=>{const row=document.createElement('div'),name=document.createElement('span'),button=document.createElement('button');name.textContent=id;button.textContent='移除';button.onclick=()=>action(async()=>{p.models=p.models.filter(m=>m!==id);await save('模型目录已保存','models');provider();});row.append(name,button);return row;}));}
+  function preset() {const p=getConfig().presets[$('presetSelect').value];for(const field of ['question','answer','rubric']){images[field]=structuredClone(p[field]?.images||[]);media(field);}if($('calibrationNotes'))$('calibrationNotes').value=p.calibrationNotes||'';syncCalibrationStatus();if($('calibrationStats'))$('calibrationStats').textContent='';if($('calibrationSuggestions'))$('calibrationSuggestions').replaceChildren();const d=p.scoring?.diligence||{};$('diligenceEnabled').checked=!!d.enabled;$('diligenceBonus').value=d.maxBonus??3;$('diligenceDecay').value=d.decayPower??2;$('diligenceCriteria').value=d.criteria||'';$('blankEnabled').checked=!!p.blankDetection?.enabled;$('blankThreshold').value=p.blankDetection?.threshold??0.01;const blankStatus=$('blankStatus'),blankHint=$('blankStatusHint');if(p.blankDetection?.reference?.length){blankStatus.textContent=`已保存 ${p.blankDetection.reference.length} 个范本特征`;blankStatus.classList.add('has-reference');blankHint.textContent='空白卷样本已就绪，可随时开启或清除。';}else{blankStatus.textContent='尚未设置空白范本';blankStatus.classList.remove('has-reference');blankHint.textContent='尚未设置样本时，所有答卷都会正常交给 AI 批改并由你确认。';}syncSettingPanels();}
+  function applyPreset(p) {for(const field of ['question','answer','rubric']){if(images[field]?.length || typeof p[field]==='object')p[field]={...(typeof p[field]==='object'?p[field]:{text:p[field]}),images:structuredClone(images[field]||[])};}const notes=$('calibrationNotes')?.value.trim()||'';if(notes)p.calibrationNotes=notes;else delete p.calibrationNotes;const strictness=['lenient','normal','strict'].includes($('gradingStrictness').value)?$('gradingStrictness').value:'normal';p.scoring.strictness=strictness;if(p.rubricGeneration&&typeof p.rubricGeneration==='object')p.rubricGeneration.strictness=strictness;p.scoring.diligence={...p.scoring.diligence,enabled:$('diligenceEnabled').checked,maxBonus:Number($('diligenceBonus').value),decayPower:Number($('diligenceDecay').value),criteria:$('diligenceCriteria').value};p.blankDetection={...p.blankDetection,enabled:$('blankEnabled').checked,threshold:Number($('blankThreshold').value)};}
+  function renderManualModelList() {
+    const p=getConfig().providers[$('providerSelect').value];
+    const list=$('manualModelList'),count=$('providerModelCount');
+    if(!p){list.replaceChildren();if(count)count.textContent='';return;}
+    const allModels=p.models||[],query=($('providerModelSearch')?.value||'').trim().toLowerCase();
+    const matching=query?allModels.filter(id=>id.toLowerCase().includes(query)):allModels;
+    if(count)count.textContent=!allModels.length?'':query?`显示 ${matching.length} / ${allModels.length} 个`:`共 ${allModels.length} 个`;
+    if(allModels.length&&!matching.length){const empty=document.createElement('div');empty.className='model-list-empty';empty.textContent='未找到匹配的模型';list.replaceChildren(empty);return;}
+    list.replaceChildren(...matching.map(id=>{const row=document.createElement('div'),name=document.createElement('span'),button=document.createElement('button');name.textContent=id;button.textContent='移除';button.onclick=()=>action(async()=>{p.models=p.models.filter(m=>m!==id);await save('模型目录已保存','models');provider();});row.append(name,button);return row;}));
+  }
+  $('providerModelSearch')?.addEventListener('input',renderManualModelList);
+  function provider() {const p=getConfig().providers[$('providerSelect').value] || {};const summary=$('providerSummary');summary.replaceChildren();const empty=!Object.keys(getConfig().providers).length;for(const id of ['editProvider','viewProviderModels','deleteProvider'])$(id).disabled=empty;if(empty){summary.textContent='尚未添加模型供应商，点击新建开始配置。';renderManualModelList();return;}for(const [label,value] of [['接口状态',p.endpoint&&(p.apiKey||p.apiKeyEnv)?'已配置':'待配置'],['协议',{chat:'Chat Completions',responses:'Responses',gemini:'Gemini 原生'}[p.protocol||'chat']],['模型目录',`${(p.models||[]).length} 个模型`]]){const item=document.createElement('div'),title=document.createElement('span'),text=document.createElement('strong');title.textContent=label;text.textContent=value;item.append(title,text);summary.append(item);}renderManualModelList();}
   function workflow() {const w=getConfig().workflows[$('workflowSelect').value];for(const [prefix,entry]of[['primary',w.model],['secondary',w.dualEval?.secondary],['arbitration',w.dualEval?.arbitration]])$(prefix+'Effort').value=entry?.reasoningEffort||'';$('outputLimit').checked=w.outputLimitEnabled!==false && !!w.maxOutputTokens;$('outputTokens').value=w.maxOutputTokens||4096;$('requestBudget').value=getConfig().requestBudget||6;$('gradingTimeoutSeconds').value=Math.round((getConfig().gradingTimeoutMs||600000)/1000);$('recognitionPolicy').value=w.recognitionPolicy||'manual';dual();updateWorkflowStatus();}
   function updateWorkflowStatus(){
     const primaryModel=$('primaryModel')?.value.trim(),primaryProvider=$('primaryProvider')?.value;
@@ -443,8 +460,8 @@ export function createEnhancements({getConfig,save,action,markDirty,renderPreset
     if($('workflowStatusBudget'))$('workflowStatusBudget').textContent=`${$('requestBudget').value||6} 次 · 超时 ${Math.round((Number($('gradingTimeoutSeconds').value)||600)/60)} 分钟`;
   }
   function dual(){
-    $('comparisonPolicyNote').textContent=$('questionType').value==='objective'?'每个小问分数一致才通过；总分相同但分项不同仍仲裁。':'两次总分差在阈值内取平均，超出阈值交由仲裁。';
-    $('recognitionPolicyNote').textContent=$('recognitionPolicy').value==='manual'?'三评一致直接给分；仍不一致则暂停自动提交，交由你确认。':'采用有效仲裁分数继续，保留识别疑点供后续审查。';
+    $('comparisonPolicyNote').textContent=$('questionType').value==='objective'?'每小问得分都一样才算通过；哪怕总分相同但小问不同，仍会交给仲裁。':'两个模型总分差不超过设定分值时取平均，超过则交给仲裁。';
+    $('recognitionPolicyNote').textContent=$('recognitionPolicy').value==='manual'?'三个模型看法一致就直接给分；只要还不一致就暂停提交，留给你确认。':'采用仲裁模型的有效打分继续批改，同时保留存疑标记方便事后抽查。';
     const enabled=$('dual').checked;const arbitration=enabled;
     $('secondaryPanel').hidden=!enabled;$('arbitrationPanel').hidden=!arbitration;
     const subjective=$('questionType').value==='subjective';
@@ -544,13 +561,13 @@ export function createEnhancements({getConfig,save,action,markDirty,renderPreset
     const steps=[...document.querySelectorAll('#readiness .ready-step')];
     const missing=steps.filter(step=>!step.classList.contains('complete')).map(step=>step.querySelector('span:nth-child(2)')?.textContent || step.textContent.trim());
     let next;
-    if(/请确认评分/.test(phase))next='在下方结果区核对评分，或暂停后重新评分';
-    else if(/阅卷中|正在阅卷/.test(phase))next='可暂停阅卷，或在结果区确认提交';
-    else if(/已暂停/.test(phase))next='可继续阅卷，或停止并保存';
-    else if(/阅卷完成/.test(phase))next='切换题目后重新检查页面';
+    if(/请确认评分/.test(phase))next='在下方核对 AI 打分，再确认提交或暂停';
+    else if(/阅卷中|正在阅卷/.test(phase))next='AI 正在批改，可随时点暂停';
+    else if(/已暂停/.test(phase))next='点“继续阅卷”恢复批改，或重新检查页面';
+    else if(/阅卷完成/.test(phase))next='切到下一道题后，记得先点“检查页面”';
     else if(missing.length)next=`先完成${missing.join('、')}`;
-    else if($('browserStatus') && !$('browserStatus').classList.contains('connected'))next='打开阅卷浏览器并登录';
-    else if($('checkTitle') && !/页面已识别|阅卷已结束/.test($('checkTitle').textContent))next='检查阅卷页面';
+    else if($('browserStatus') && !$('browserStatus').classList.contains('connected'))next='打开阅卷浏览器并登录网站';
+    else if($('checkTitle') && !/页面已识别|阅卷已结束/.test($('checkTitle').textContent))next='点击“检查页面”识别答卷';
     else next='准备就绪，可以开始阅卷';
     if($('summaryTaskName'))$('summaryTaskName').textContent=taskName;
     if($('summaryTaskState')){$('summaryTaskState').textContent=phase;$('summaryTaskState').dataset.tone=/已暂停|等待|待核对|请确认评分/.test(phase)?'warning':/阅卷|正在|提交中/.test(phase)?'active':/完成|已提交|通过/.test(phase)?'success':/失败|异常|断开/.test(phase)?'danger':'pending';}

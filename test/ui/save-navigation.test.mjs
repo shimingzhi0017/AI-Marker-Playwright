@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {chromium} from 'playwright';
-import {createApp} from '../../src/server.mjs';
+import { chromium } from 'playwright';
+import { launchBrowser } from '../../src/browser.mjs';
+import { createApp } from '../../src/server.mjs';
 
 const project=fileURLToPath(new URL('../../',import.meta.url));
 let browser;
@@ -13,7 +14,7 @@ before(async()=>{
   const directory=path.join(project,'browsers');
   const revision=fs.existsSync(directory)?fs.readdirSync(directory).find(name=>/^chromium-\d+$/.test(name)):null;
   const bundled=revision&&path.join(directory,revision,'chrome-win64','chrome.exe');
-  browser=await chromium.launch({headless:true,...(bundled&&fs.existsSync(bundled)?{executablePath:bundled}:{})});
+  browser=bundled&&fs.existsSync(bundled)?await chromium.launch({headless:true,executablePath:bundled}):await launchBrowser({headless:true});
 });
 after(async()=>{await browser?.close();});
 

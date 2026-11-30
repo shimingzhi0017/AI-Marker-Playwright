@@ -313,6 +313,20 @@ export function rubricGenerationSettings(saved={}) {
   return {version:2,subject,taskType,strictness,scoringMethod:Object.hasOwn(rubricScoringMethods,saved.scoringMethod)?saved.scoringMethod:'auto',notes:saved.notes||'',useCustomPrompt:saved.version===2?!!saved.useCustomPrompt:legacyCustom,customRequirements:saved.customRequirements??(legacyCustom?saved.requirements:''),scoreAllocation:saved.scoreAllocation||''};
 }
 
+export function extractRubricStrictness(rubric) {
+  const text=typeof rubric==='string'?rubric:rubric?.text || '';
+  const mode=text.match(/(?:评分口径|答案要求)[：:]\s*(宽松|正常|严格|自定义)/u)?.[1];
+  if(!mode)return '';
+  return ({宽松:'lenient',正常:'normal',严格:'strict',自定义:'custom'})[mode] || '';
+}
+
+export function resolvePresetStrictness(preset={}) {
+  const explicit=preset?.scoring?.strictness;
+  if(['lenient','normal','strict'].includes(explicit))return explicit;
+  const resolved=rubricGradingSettings(preset?.rubric,preset?.rubricGeneration);
+  return ['lenient','normal','strict'].includes(resolved.strictness)?resolved.strictness:'normal';
+}
+
 // The saved rubric is the marking contract. Use this resolver both when the
 // editor reopens it and when the server builds the actual grading request.
 export function rubricGradingSettings(rubric, saved={}, strictnessOverride='') {

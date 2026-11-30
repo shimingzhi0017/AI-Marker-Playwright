@@ -2,9 +2,13 @@
 // Reuse the existing mandatory review path instead of treating this as OCR.
 export function withGradingIssueWarnings(result) {
   const candidates=[result,result?.dualEval?.a,result?.dualEval?.b,result?.dualEval?.verdict].filter(Boolean);
+  const arbitratedClean = result?.dualEval?.result === 'arbitration' && result?.dualEval?.verdict && !result.dualEval.verdict.outputFailure;
+  const policyCandidates = arbitratedClean ? [result, result.dualEval.verdict] : candidates;
   const warnings=[];
-  for(const candidate of candidates){
+  for(const candidate of policyCandidates){
     if(candidate.policyWarning)warnings.push(candidate.policyWarning);
+  }
+  for(const candidate of candidates){
     if(candidate.gradingIssues===undefined)continue; // Older model responses.
     if(!Array.isArray(candidate.gradingIssues)){
       warnings.push('模型评分规则疑点字段无效，请人工核对。');

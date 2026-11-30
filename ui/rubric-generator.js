@@ -1,18 +1,17 @@
-import {rubricSubjects,rubricRequirements,rubricScoringMethods,rubricPolicy,rubricGradingSettings} from './rubric-prompts.js';
+import {rubricSubjects,rubricRequirements,rubricScoringMethods,rubricPolicy,rubricGradingSettings,rubricPrompts,extractRubricStrictness,resolvePresetStrictness} from './rubric-prompts.js';
 import {subjectReviewSummaries,subjectTaskTypes} from './subject-review-rules.js';
 export function setupRubricGenerator({getConfig, getImages, action, api, markDirty}) {
   const $ = id => document.getElementById(id);
-  $('rubric').closest('label').insertAdjacentHTML('beforebegin', '<div class="wide"><button id="openRubricGenerator">AI生成评分标准</button><p class="hint">使用上方题目和参考答案的文字、图片生成草稿。填写分值、选择评分口径，生成后检查并保存方案。</p><label>实际阅卷口径<select id="gradingStrictness"><option value="">遵循已保存评分标准</option><option value="lenient">宽松</option><option value="normal">正常</option><option value="strict">严格</option></select><span class="hint">保存方案后用于实际评分。显式选择优先于旧模板的宽严标记；本题特别指定的要求仍须满足。</span></label></div>');
-  document.body.insertAdjacentHTML('beforeend', `<dialog id="rubricGeneratorDialog" aria-labelledby="rubricGeneratorTitle"><div class="image-dialog-heading"><h2 id="rubricGeneratorTitle">AI生成评分标准</h2><button id="closeRubricGenerator">关闭</button></div><div class="form-grid"><label>AI接口<select id="rubricProvider"></select></label><label>模型<input id="rubricModel" list="rubricModels" placeholder="选择或输入支持图片的模型"></label><datalist id="rubricModels"></datalist><label>题目总分<input id="rubricMaxScore" type="number" min="0.5" step="0.5" placeholder="例如：10"></label><label>答案要求<select id="rubricStrictness"><option value="strict">严格</option><option value="normal" selected>正常</option><option value="lenient">宽松</option><option value="custom">自定义</option></select></label><label class="wide">分值设置（文字输入）<textarea id="rubricScoreAllocation" rows="3" maxlength="6000" placeholder="例如：第（1）问4分，第（2）问6分，第（3）问6分；或第一问列式2分、计算2分"></textarea><span class="hint">以这里的分配和总分为准，忽略图片中的原分值。留空时由AI建议分配。</span></label><label class="wide">答案要求提示词（可编辑）<textarea id="rubricRequirements" rows="4" maxlength="6000"></textarea></label></div><p class="hint">复用已保存的接口密钥；本次选择只用于生成标准。上传图片时请选择支持视觉的模型。</p><button id="generateRubric" class="primary">生成草稿</button><p id="rubricGenerationStatus" role="status"></p><div id="rubricDraft" hidden><h3>需要确认</h3><ul id="rubricWarnings"></ul><label>识别的题目<textarea id="generatedQuestion" rows="3" readonly></textarea></label><label>识别的参考答案<textarea id="generatedAnswer" rows="3" readonly></textarea></label><label>评分标准草稿（可编辑）<textarea id="generatedRubric" rows="12"></textarea></label><label class="check"><input id="fillRecognizedText" type="checkbox" checked>将识别文字补入空白的题目说明、参考答案</label><div class="footer-actions"><button id="applyGeneratedRubric" class="primary">使用此草稿</button></div><p class="hint">使用后仍需点击“保存方案”。已有文字和图片会保留；原评分标准文字将由草稿替换。</p></div></dialog>`);
+  const STRICTNESS_LEVELS = new Set(['lenient', 'normal', 'strict']);
+  $('rubric').closest('label').insertAdjacentHTML('beforebegin', `<div class="wide rubric-entry-panel"><div class="rubric-entry-row"><label class="rubric-entry-strictness">评分宽严程度<select id="gradingStrictness"><option value="lenient">宽松</option><option value="normal" selected>正常</option><option value="strict">严格</option></select></label><button id="openRubricGenerator" type="button">AI生成评分标准</button></div><p class="hint">此宽严程度同时用于生成评分标准和后续判分；也可直接在下方手动填写标准。</p><p id="strictnessMismatchHint" class="hint strictness-mismatch-hint" hidden></p></div>`);
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="rubricGeneratorDialog" aria-labelledby="rubricGeneratorTitle"><div class="image-dialog-heading"><h2 id="rubricGeneratorTitle">AI生成评分标准</h2><button id="closeRubricGenerator">关闭</button></div><div class="form-grid"><label>AI接口<select id="rubricProvider"></select></label><label>模型<input id="rubricModel" list="rubricModels" placeholder="选择或输入支持图片的模型"></label><datalist id="rubricModels"></datalist><label>题目总分<input id="rubricMaxScore" type="number" min="0.5" step="0.5" placeholder="例如：10"></label><label class="wide">分值设置（文字输入）<textarea id="rubricScoreAllocation" rows="3" maxlength="6000" placeholder="例如：第（1）问4分，第（2）问6分，第（3）问6分；或第一问列式2分、计算2分"></textarea><span class="hint">按这里写的总分和各小问分值生成，自动忽略题目截图上的旧分值；留空则由 AI 在总分内帮你拆分。</span></label><label class="wide">答案要求提示词（可编辑）<textarea id="rubricRequirements" rows="4" maxlength="6000"></textarea></label></div><p class="hint">使用“AI 接口”里保存的密钥，这里仅用来生成评分标准。带截图时请选择支持看图（视觉）的模型。</p><button id="generateRubric" class="primary">生成草稿</button><p id="rubricGenerationStatus" role="status"></p><div id="rubricDraft" hidden><h3>需要确认</h3><ul id="rubricWarnings"></ul><label>识别的题目<textarea id="generatedQuestion" rows="3" readonly></textarea></label><label>识别的参考答案<textarea id="generatedAnswer" rows="3" readonly></textarea></label><label>评分标准草稿（可编辑）<textarea id="generatedRubric" rows="12"></textarea></label><label class="check"><input id="fillRecognizedText" type="checkbox" checked>如果上方题目或参考答案还空着，顺便把识别出的文字填进去</label><div class="footer-actions"><button id="applyGeneratedRubric" class="primary">使用此草稿</button></div><p class="hint">点“使用此草稿”后会替换下方评分标准框里的文字（已有题目和参考答案图片会保留），记得再点一次“保存方案”。</p></div></dialog>`);
+  document.body.insertAdjacentHTML('beforeend', `<dialog id="strictnessMismatchDialog" aria-labelledby="strictnessMismatchTitle"><h2 id="strictnessMismatchTitle">评分宽严程度已更改</h2><p id="strictnessMismatchMessage" class="hint"></p><div class="actions"><button id="cancelStrictnessChange" type="button">取消</button><button id="keepExistingRubric" type="button">保留现有标准继续</button><button id="regenerateWithNewStrictness" type="button" class="primary">立即打开重新生成</button></div></dialog>`);
   const form = $('rubricMaxScore').closest('.form-grid');
   $('rubricMaxScore').closest('label').insertAdjacentHTML('afterend','<label>得分步长<input id="rubricRoundStep" type="number" min="0.01" step="0.1" value="1"><span class="hint">1：只给整分；0.5：允许半分。生成标准和实际评分共用。</span></label>');
   const subjectLevel=document.createElement('div');subjectLevel.className='rubric-subject-level';
-  subjectLevel.innerHTML='<label>学科<select id="rubricSubject"><option value="">选择学科</option></select></label>';
-  const subjectSelect=subjectLevel.querySelector('select');
+  subjectLevel.innerHTML='<label>学科<select id="rubricSubject"><option value="">选择学科</option></select></label><label>题型细分 <span class="rubric-optional">选填</span><select id="rubricTaskType"><option value="">自动按题识别</option></select></label>';
+  const subjectSelect=subjectLevel.querySelector('#rubricSubject');
   subjectSelect.append(...Object.entries(rubricSubjects).map(([value,subject])=>Object.assign(document.createElement('option'),{value,textContent:subject.label})));
-  $('rubricStrictness').querySelector('[value="custom"]').remove();
-  $('rubricStrictness').closest('label').firstChild.textContent='宽严程度';
-  subjectLevel.append($('rubricStrictness').closest('label'));
   const settingsColumns = document.createElement('div');
   settingsColumns.className = 'rubric-settings-columns wide';
   const scoreColumn = document.createElement('div');
@@ -21,14 +20,13 @@ export function setupRubricGenerator({getConfig, getImages, action, api, markDir
   settingsColumns.append(scoreColumn,answerColumn);form.append(settingsColumns);
   scoreColumn.append($('rubricMaxScore').closest('label'), $('rubricRoundStep').closest('label'), $('rubricScoreAllocation').closest('label'));
   answerColumn.append(subjectLevel);
-  answerColumn.insertAdjacentHTML('beforeend',`<label>题型细分 <span class="rubric-optional">选填</span><select id="rubricTaskType"><option value="">自动按题识别</option></select></label>
-    <label>给分方式<select id="rubricScoringMethod"></select><span id="rubricMethodHint" class="hint"></span></label>
+  answerColumn.insertAdjacentHTML('beforeend',`<label>给分方式<select id="rubricScoringMethod"></select><span id="rubricMethodHint" class="hint"></span></label>
     <label>本题补充要求 <span class="rubric-optional">选填</span><textarea id="rubricTeacherNotes" rows="3" maxlength="2000"></textarea><span class="hint">写本题的特殊约定即可，切换学科或宽严程度会保留。</span></label>
-    <label class="check"><input id="rubricIncludeCorrections" type="checkbox">带入本任务人工改分记录辅助修订标准</label>
+    <label class="check"><input id="rubricIncludeCorrections" type="checkbox">参考我之前的改分记录来微调评分标准</label>
     <div class="rubric-policy-summary"><strong>当前评分口径</strong><p id="rubricPolicySummary"></p><p id="rubricSubjectReviewSummary"></p><span>遵守分值与步长 · 认可等价答案 · 不猜补学生作答</span></div>`);
   $('rubricScoringMethod').append(...Object.entries(rubricScoringMethods).map(([value,method])=>Object.assign(document.createElement('option'),{value,textContent:method.label})));
   const promptDetails=document.createElement('details');promptDetails.id='rubricPromptDetails';promptDetails.className='rubric-prompt-details';
-  promptDetails.innerHTML='<summary>查看／自定义提示词 <span id="rubricPromptMode">使用模板</span></summary><div class="rubric-prompt-body"><label class="check"><input id="rubricUseCustomPrompt" type="checkbox">使用自定义提示词</label></div>';
+  promptDetails.innerHTML='<summary>高级：查看或手动改写生成指令 <span id="rubricPromptMode">使用模板</span></summary><div class="rubric-prompt-body"><label class="check"><input id="rubricUseCustomPrompt" type="checkbox">使用自定义提示词</label></div>';
   promptDetails.querySelector('.rubric-prompt-body').append($('rubricRequirements').closest('label'));
   promptDetails.querySelector('.rubric-prompt-body').insertAdjacentHTML('beforeend','<p id="rubricPromptHint" class="hint"></p>');answerColumn.append(promptDetails);
   const dialog=$('rubricGeneratorDialog');
@@ -46,7 +44,7 @@ export function setupRubricGenerator({getConfig, getImages, action, api, markDir
   modelInputRow.insertAdjacentHTML('beforeend','<button id="rubricChooseModel" type="button" aria-expanded="false" aria-controls="rubricModelPicker">选择模型</button>');
   modelPanel.insertAdjacentHTML('beforeend','<section id="rubricModelPicker" class="rubric-model-picker" hidden><label>搜索模型<input id="rubricModelSearch" placeholder="输入名称筛选模型" autocomplete="off"></label><p id="rubricModelHint" class="hint"></p><div id="rubricModelChoices" class="model-choice-list"></div></section>');
   scoreColumn.insertAdjacentHTML('afterbegin','<div class="rubric-panel-heading"><h3>分值规则</h3><span>明确总分与各小题分配</span></div>');
-  answerColumn.insertAdjacentHTML('afterbegin','<div class="rubric-panel-heading"><h3>评分口径</h3><span>按教学要求确定怎样给分</span></div>');
+  answerColumn.insertAdjacentHTML('afterbegin','<div class="rubric-panel-heading"><h3>学科与给分方式</h3><span>结合本题题型细化给分规则</span></div>');
   const scoreNumbers=document.createElement('div');scoreNumbers.className='rubric-score-numbers';
   scoreNumbers.append($('rubricMaxScore').closest('label'),$('rubricRoundStep').closest('label'));
   scoreColumn.querySelector('.rubric-panel-heading').after(scoreNumbers);
@@ -58,6 +56,42 @@ export function setupRubricGenerator({getConfig, getImages, action, api, markDir
   const modelHint=form.nextElementSibling;modelHint.textContent='使用已保存的AI接口；含图片时请选择支持视觉的模型。';
   footer.append(modelHint,$('generateRubric'));form.after(footer);
   let generating = false, draftSettings, customRequirements='';
+  const currentStrictness = () => STRICTNESS_LEVELS.has($('gradingStrictness').value) ? $('gradingStrictness').value : 'normal';
+  let lastConfirmedStrictness = currentStrictness(), pendingStrictness = '', mismatchAcknowledged = false;
+  const baselineRubricStrictness = () => {
+    const text = $('rubric').value.trim();
+    if (!text) return '';
+    const extracted = extractRubricStrictness(text);
+    if (extracted) return extracted;
+    const preset = getConfig().presets[$('presetSelect').value];
+    const saved = preset?.rubricGeneration?.strictness;
+    if (STRICTNESS_LEVELS.has(saved)) return saved;
+    return lastConfirmedStrictness;
+  };
+  const refreshStrictnessMismatchHint = () => {
+    const hint = $('strictnessMismatchHint');
+    if (!$('rubric').value.trim()) {
+      mismatchAcknowledged = false;
+      hint.hidden = true;
+      hint.textContent = '';
+      return;
+    }
+    const current = currentStrictness();
+    const currentLabel = rubricPrompts[current].label;
+    const recorded = extractRubricStrictness($('rubric').value);
+    if (recorded && recorded !== 'custom' && recorded !== current) {
+      hint.textContent = `当前评分宽严程度为“${currentLabel}”，现有评分标准中记录为“${rubricPrompts[recorded].label}”。后续阅卷将按“${currentLabel}”执行，请核对标准中的具体要求或重新生成。`;
+      hint.hidden = false;
+      return;
+    }
+    if (mismatchAcknowledged) {
+      hint.textContent = `评分宽严程度已切换为“${currentLabel}”，当前保留了现有评分标准。后续阅卷将按“${currentLabel}”执行，请检查标准中的具体条款。`;
+      hint.hidden = false;
+      return;
+    }
+    hint.hidden = true;
+    hint.textContent = '';
+  };
   const syncTaskTypes=(selected='')=>{
     const subject=$('rubricSubject').value;
     const taskSelect=$('rubricTaskType');
@@ -69,7 +103,7 @@ export function setupRubricGenerator({getConfig, getImages, action, api, markDir
     taskSelect.disabled=!subject;
     taskSelect.value=selected&&Object.hasOwn(subjectTaskTypes[subject]||{},selected)?selected:'';
   };
-  const policySettings=()=>({version:2,subject:$('rubricSubject').value,taskType:$('rubricTaskType').value,strictness:$('rubricStrictness').value,scoringMethod:$('rubricScoringMethod').value,notes:$('rubricTeacherNotes').value,useCustomPrompt:$('rubricUseCustomPrompt').checked,customRequirements,scoreAllocation:$('rubricScoreAllocation').value});
+  const policySettings=()=>({version:2,subject:$('rubricSubject').value,taskType:$('rubricTaskType').value,strictness:currentStrictness(),scoringMethod:$('rubricScoringMethod').value,notes:$('rubricTeacherNotes').value,useCustomPrompt:$('rubricUseCustomPrompt').checked,customRequirements,scoreAllocation:$('rubricScoreAllocation').value});
   const updateRequirements=()=>{
     const settings=policySettings(),method=rubricScoringMethods[settings.scoringMethod];
     $('rubricMethodHint').textContent=method.summary;
@@ -85,14 +119,72 @@ export function setupRubricGenerator({getConfig, getImages, action, api, markDir
     $('rubricRequirements').value=settings.useCustomPrompt?customRequirements:rubricPolicy(settings);
     promptLabel.textContent=settings.useCustomPrompt?'自定义提示词':'完整提示词预览';
     $('rubricPromptMode').textContent=settings.useCustomPrompt?'已自定义':'使用模板';
-    $('rubricPromptHint').textContent=settings.useCustomPrompt?'替换学科与宽严模板；给分方式、本题补充、分值与步长约束仍会加入。取消勾选可恢复模板，自定义文字会保留。':'模板随选项更新；通常只需填写本题补充要求。需要更改模板时，勾选上方自定义。';
+    $('rubricPromptHint').textContent=settings.useCustomPrompt?'由你直接编写学科与宽严要求；给分方式、本题补充要求、总分与步长仍会自动生效。取消勾选可恢复默认模板。':'已根据所选学科、宽严程度和给分方式自动组好指令；平时只需填上方“本题补充要求”，特殊情况再勾选手动改写。';
   };
   $('rubricSubject').onchange=()=>{syncTaskTypes('');updateRequirements();};
   $('rubricTaskType').onchange=updateRequirements;
-  $('rubricStrictness').onchange=updateRequirements;$('rubricScoringMethod').onchange=updateRequirements;$('rubricTeacherNotes').oninput=updateRequirements;
-  $('rubricUseCustomPrompt').onchange=()=>{if($('rubricUseCustomPrompt').checked&&!customRequirements)customRequirements=rubricRequirements($('rubricSubject').value,$('rubricStrictness').value);updateRequirements();};
+  $('rubricScoringMethod').onchange=updateRequirements;$('rubricTeacherNotes').oninput=updateRequirements;
+  $('rubricUseCustomPrompt').onchange=()=>{if($('rubricUseCustomPrompt').checked&&!customRequirements)customRequirements=rubricRequirements($('rubricSubject').value,currentStrictness());updateRequirements();};
   $('rubricRequirements').oninput=()=>{if($('rubricUseCustomPrompt').checked)customRequirements=$('rubricRequirements').value;};
-  const generationControls = ['generateRubric','closeRubricGenerator','rubricProvider','rubricModel','rubricChooseModel','rubricModelSearch','rubricMaxScore','rubricRoundStep','rubricSubject','rubricTaskType','rubricStrictness','rubricScoringMethod','rubricTeacherNotes','rubricIncludeCorrections','rubricUseCustomPrompt','rubricRequirements','rubricScoreAllocation','applyGeneratedRubric'];
+  document.addEventListener('preset-strictness-sync', () => {
+    const preset = getConfig()?.presets?.[$('presetSelect').value];
+    lastConfirmedStrictness = STRICTNESS_LEVELS.has($('gradingStrictness').value)
+      ? $('gradingStrictness').value
+      : resolvePresetStrictness(preset);
+    $('gradingStrictness').value = lastConfirmedStrictness;
+    mismatchAcknowledged = false;
+    refreshStrictnessMismatchHint();
+  });
+  $('rubric').addEventListener('input', refreshStrictnessMismatchHint);
+  $('gradingStrictness').onchange = () => {
+    const next = currentStrictness();
+    if (next === lastConfirmedStrictness) return;
+    const baseline = baselineRubricStrictness();
+    if (!$('rubric').value.trim() || baseline === next) {
+      lastConfirmedStrictness = next;
+      mismatchAcknowledged = false;
+      refreshStrictnessMismatchHint();
+      markDirty('presets');
+      return;
+    }
+    pendingStrictness = next;
+    const nextLabel = rubricPrompts[next].label;
+    const baselineLabel = baseline === 'custom' ? '自定义' : (rubricPrompts[baseline]?.label || rubricPrompts[lastConfirmedStrictness].label);
+    $('strictnessMismatchMessage').textContent = `这里已有写好的评分标准（原宽严程度为“${baselineLabel}”）。改成“${nextLabel}”后，你可以点“立即打开重新生成”重写一份匹配的评分标准（采用后会替换现有标准），或者点“保留现有标准继续”（后续直接按“${nextLabel}”尺度判卷，建议顺手检查一下标准里的扣分细则）。`;
+    $('strictnessMismatchDialog').showModal();
+  };
+  const cancelStrictnessSelection = () => {
+    pendingStrictness = '';
+    $('gradingStrictness').value = lastConfirmedStrictness;
+    if ($('strictnessMismatchDialog').open) $('strictnessMismatchDialog').close();
+  };
+  $('cancelStrictnessChange').onclick = cancelStrictnessSelection;
+  $('strictnessMismatchDialog').addEventListener('cancel', event => {
+    event.preventDefault();
+    cancelStrictnessSelection();
+  });
+  $('keepExistingRubric').onclick = () => {
+    if (!STRICTNESS_LEVELS.has(pendingStrictness)) return cancelStrictnessSelection();
+    lastConfirmedStrictness = pendingStrictness;
+    $('gradingStrictness').value = pendingStrictness;
+    pendingStrictness = '';
+    mismatchAcknowledged = true;
+    refreshStrictnessMismatchHint();
+    markDirty('presets');
+    $('strictnessMismatchDialog').close();
+  };
+  $('regenerateWithNewStrictness').onclick = () => {
+    if (!STRICTNESS_LEVELS.has(pendingStrictness)) return cancelStrictnessSelection();
+    lastConfirmedStrictness = pendingStrictness;
+    $('gradingStrictness').value = pendingStrictness;
+    pendingStrictness = '';
+    mismatchAcknowledged = true;
+    refreshStrictnessMismatchHint();
+    markDirty('presets');
+    $('strictnessMismatchDialog').close();
+    $('openRubricGenerator').click();
+  };
+  const generationControls = ['generateRubric','closeRubricGenerator','rubricProvider','rubricModel','rubricChooseModel','rubricModelSearch','rubricMaxScore','rubricRoundStep','rubricSubject','rubricTaskType','rubricScoringMethod','rubricTeacherNotes','rubricIncludeCorrections','rubricUseCustomPrompt','rubricRequirements','rubricScoreAllocation','applyGeneratedRubric'];
   const closeModelPicker=()=>{$('rubricModelPicker').hidden=true;$('rubricChooseModel').setAttribute('aria-expanded','false');};
   const catalog = () => {
     const models=getConfig().providers[$('rubricProvider').value]?.models || [],query=$('rubricModelSearch').value.trim().toLowerCase();
@@ -111,13 +203,12 @@ export function setupRubricGenerator({getConfig, getImages, action, api, markDir
     $('rubricProvider').replaceChildren(...Object.keys(config.providers).map(name => Object.assign(document.createElement('option'), {value:name,textContent:name})));
     if (config.providers[workflow?.model?.provider]) $('rubricProvider').value = workflow.model.provider;
     const preset=config.presets[$('presetSelect').value];
-    const saved = rubricGradingSettings($('rubric').value,preset?.rubricGeneration,$('gradingStrictness').value);
+    const saved = rubricGradingSettings($('rubric').value,preset?.rubricGeneration);
     $('rubricScoreAllocation').value = saved.scoreAllocation || '';
     $('rubricMaxScore').value = Number($('maxScore').value) > 0 ? $('maxScore').value : '';
     $('rubricRoundStep').value = $('roundStep').value || '1';
     $('rubricSubject').value = saved.subject;
     syncTaskTypes(saved.taskType || '');
-    $('rubricStrictness').value = saved.strictness;
     $('rubricScoringMethod').value=saved.scoringMethod;$('rubricTeacherNotes').value=saved.notes;
     $('rubricUseCustomPrompt').checked=saved.useCustomPrompt;if($('rubricIncludeCorrections'))$('rubricIncludeCorrections').checked=false;customRequirements=saved.customRequirements;
     promptDetails.open=saved.useCustomPrompt;updateRequirements();
@@ -154,7 +245,10 @@ export function setupRubricGenerator({getConfig, getImages, action, api, markDir
     $('rubric').value = $('generatedRubric').value;
     $('maxScore').value = draftSettings.maxScore;
     $('roundStep').value = draftSettings.roundStep;
-    $('gradingStrictness').value = draftSettings.useCustomPrompt?'':draftSettings.strictness;
+    $('gradingStrictness').value = draftSettings.strictness;
+    lastConfirmedStrictness = draftSettings.strictness;
+    mismatchAcknowledged = false;
+    refreshStrictnessMismatchHint();
     const {maxScore,roundStep,...generationSettings}=draftSettings;
     getConfig().presets[$('presetSelect').value].rubricGeneration = generationSettings;
     if ($('fillRecognizedText').checked) for (const field of ['question','answer']) if (!$(field).value.trim()) $(field).value = $(field === 'question' ? 'generatedQuestion' : 'generatedAnswer').value;

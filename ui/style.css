@@ -31,7 +31,7 @@
   --info:#42657d;
   --info-soft:#eef4f8;
   --sidebar:256px;
-  --content:1240px;
+  --content:1480px;
   --radius-xs:6px;
   --radius-sm:8px;
   --radius:10px;
@@ -349,8 +349,8 @@ th{color:var(--faint);font-size:10px;font-weight:600;letter-spacing:.04em;white-
 tbody tr:last-child td{border-bottom:0}
 td{color:var(--ink-2)}
 td button{min-height:30px;padding:4px 10px;font-size:11px}
-.scoring-label-cell{min-width:220px;white-space:normal;line-height:1.8;overflow-wrap:anywhere}
-.scoring-label-cell math{display:inline-block;margin:1px 2px;vertical-align:middle;max-width:100%}
+.scoring-label-cell{min-width:96px;max-width:240px;white-space:normal;line-height:1.8;overflow-wrap:anywhere}
+.scoring-label-cell math{margin:0 2px}
 pre{margin:0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-2);color:var(--ink-3);font-family:var(--mono);font-size:11px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto}
 .events{list-style:none;margin:0;padding:0;max-height:240px;overflow:auto}
 .events li{display:flex;gap:14px;padding:8px 0;border-bottom:1px solid var(--line);font-size:11px;line-height:1.65;color:var(--ink-2)}
@@ -430,8 +430,13 @@ dialog .footer-actions{margin:0;padding:14px 20px;border-top:1px solid var(--lin
 .preset-editor-media{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);background:transparent}
 .preset-editor-media .hint{width:100%;margin:0;font-size:10px}
 .preset-editors>div:has(#openRubricGenerator){padding:0}
-#openRubricGenerator{min-height:36px}
-.preset-editors>div:has(#openRubricGenerator) .hint{margin:5px 0 0;font-size:10px}
+.rubric-entry-panel{display:flex;flex-direction:column;gap:6px;padding:12px 14px!important;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-2)}
+.rubric-entry-row{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.rubric-entry-strictness{display:flex;flex-direction:column;gap:4px;flex:1 1 160px;max-width:220px;margin:0;font-size:13px;font-weight:650;color:var(--ink)}
+.rubric-entry-strictness select{margin:0}
+#openRubricGenerator{min-height:38px;margin:0}
+.preset-editors>div:has(#openRubricGenerator) .hint{margin:0;font-size:11px}
+.strictness-mismatch-hint{margin:0!important;padding:8px 10px;border:1px solid var(--warning-line);border-radius:var(--radius-xs);background:var(--warning-soft);color:var(--warning)!important;font-size:11px!important;line-height:1.55}
 .scoring-base{
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;
   margin:0;padding:16px;
@@ -600,8 +605,8 @@ dialog .footer-actions{margin:0;padding:14px 20px;border-top:1px solid var(--lin
 .runtime-footer #saveMode{padding:4px 0!important;border:0!important;background:transparent!important;color:var(--brand)!important;font-size:10px!important}
 .launch-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 22px;border-top:1px solid var(--line);background:var(--surface)}
 .launch-overview{min-width:0;flex:1}
-#launchStatus{margin:0;color:var(--ink-3);font-size:11px;line-height:1.65}
-#reason{margin:5px 0 0;padding:0;border:0;background:transparent;color:var(--warning);font-size:10px;line-height:1.6;overflow-wrap:anywhere}
+#launchStatus{margin:0;color:var(--ink-3);font-size:13px;line-height:1.65}
+#reason{margin:5px 0 0;padding:0;border:0;background:transparent;color:var(--warning);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
 #reason:empty{display:none}
 .launch-submit{display:flex;align-items:center;gap:12px;flex:none}
 #count{color:var(--faint);font-size:10px;white-space:nowrap}
@@ -680,11 +685,20 @@ dialog .footer-actions{margin:0;padding:14px 20px;border-top:1px solid var(--lin
 .model-list>div{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--line);font-size:11px;overflow-wrap:anywhere}
 .model-list>div:last-child{border-bottom:0}
 .model-list button{min-height:28px;padding:3px 8px;font-size:10px}
-#providerModelsDialog{width:min(680px,94vw)}
-#providerModelsDialog .model-list{max-height:45vh;overflow:auto;margin:10px 0}
-#providerModelsDialog #modelCatalog{margin:10px 20px;color:var(--ink-3);font-size:11px}
-#providerModelsDialog #fetchModels{margin:0 20px 8px}
-#providerModelsDialog .controls{margin:10px 20px}
+#providerModelsDialog{width:min(920px,94vw)}
+.provider-models-toolbar{display:flex;flex-direction:column;gap:10px;padding:14px 20px 12px;border-bottom:1px solid var(--line);background:var(--surface-2)}
+.provider-models-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#providerModelsDialog #modelCatalog{margin:0;flex:1 1 320px;color:var(--ink-3);font-size:11.5px;line-height:1.55}
+#providerModelsDialog #fetchModels{margin:0;flex:0 0 auto}
+.provider-models-search{display:flex;align-items:center;gap:10px}
+.provider-models-search input{flex:1;margin:0}
+#providerModelCount{margin:0;flex:0 0 auto;white-space:nowrap;font-size:11px}
+#providerModelsDialog .model-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;max-height:52vh;overflow:auto;margin:0;padding:14px 20px}
+#providerModelsDialog .model-list>div{padding:8px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-2);font-size:12px}
+#providerModelsDialog .model-list>div.model-list-empty{grid-column:1/-1;justify-content:center;padding:20px;color:var(--muted);background:transparent;border-style:dashed}
+#providerModelsDialog .provider-models-add{display:flex;align-items:flex-end;gap:10px;margin:0;padding:12px 20px 18px;border-top:1px solid var(--line);background:var(--surface)}
+#providerModelsDialog .provider-models-add>label{flex:1;margin:0}
+#providerModelsDialog .provider-models-add>#addModelId{flex:0 0 auto;min-height:38px;margin:0}
 #providerTemplateDialog{width:min(860px,94vw)}
 .provider-template-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:16px 20px}
 .provider-template-grid button{display:block;text-align:left;padding:12px 13px;white-space:normal}
@@ -818,21 +832,25 @@ dialog .footer-actions{margin:0;padding:14px 20px;border-top:1px solid var(--lin
 #rubricGenerationStatus:empty{display:none}
 #rubricDraft{padding:14px 20px;border-top:1px solid var(--line);background:var(--surface)}
 #rubricWarnings{color:var(--warning);font-size:11px;line-height:1.7}
-#rubricGeneratorDialog .model-choice-list{max-height:220px}
+#rubricGeneratorDialog .model-choice-list{max-height:240px;padding:0}
 #generateRubric{min-height:38px}
 #rubricScoreAllocation{min-height:150px}
 #rubricRequirements{min-height:170px}
 #rubricTeacherNotes{min-height:70px}
-.rubric-subject-level{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.rubric-subject-level{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end}
 .rubric-editable{float:right;color:var(--faint);font-size:9px;font-weight:400}
 .rubric-optional{color:var(--faint);font-size:9px;font-weight:400}
 .model-choose{margin-top:6px}
+#strictnessMismatchDialog{width:min(480px,92vw);padding:22px}
+#strictnessMismatchDialog h2{font-size:17px;margin-bottom:8px}
+#strictnessMismatchDialog .hint{margin:0 0 16px;font-size:12.5px;line-height:1.65;color:var(--ink-2)}
+#strictnessMismatchDialog .actions{justify-content:flex-end;flex-wrap:wrap;gap:8px}
 
-#workflowModelDialog{width:min(620px,94vw)}
+#workflowModelDialog{width:min(880px,94vw)}
 #workflowModelDialog .image-dialog-heading{padding:14px 18px}
 #workflowModelDialog>label{margin:12px 18px;max-width:none}
 #workflowModelHint{margin:0 18px 8px;font-size:10px}
-.model-choice-list{display:grid;gap:4px;max-height:46vh;overflow:auto;padding:0 18px 16px}
+.model-choice-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;max-height:52vh;overflow:auto;padding:0 18px 16px}
 .model-choice-list button{justify-content:flex-start;width:100%;padding:7px 10px;font-size:11px;text-align:left;overflow-wrap:anywhere}
 .model-choice-list button[aria-pressed="true"]{border-color:var(--brand-line);background:var(--brand-soft);color:var(--brand)}
 #nameDialog{width:min(420px,92vw);padding:22px}
@@ -848,7 +866,7 @@ dialog .footer-actions{margin:0;padding:14px 20px;border-top:1px solid var(--lin
 .history-readable{font-size:12px;line-height:1.8;overflow-wrap:anywhere;min-width:0;overflow-x:hidden}
 .history-readable p{margin:0 0 8px;white-space:pre-wrap;line-height:1.8}
 .history-readable td{white-space:normal;overflow-wrap:anywhere}
-.history-readable math{display:inline-block;max-width:100%;overflow-x:auto;overflow-y:hidden;vertical-align:middle}
+.history-readable math{font-size:1.06em}
 .review-item-row>span{min-width:0;overflow-x:auto;overflow-y:hidden;overflow-wrap:anywhere}
 .history-readable details{margin:8px 0;padding:0 10px;border:1px solid var(--line);border-radius:var(--radius-xs);background:var(--surface-2)}
 .history-readable summary{min-height:32px;font-size:10px;font-weight:600}
@@ -944,7 +962,10 @@ dialog .footer-actions{margin:0;padding:14px 20px;border-top:1px solid var(--lin
   .preset-editor-source textarea{min-height:120px}
   .preset-text-preview{min-height:150px;max-height:240px}
   .scoring-base{grid-template-columns:1fr}
+  .rubric-subject-level{grid-template-columns:1fr}
   .grading-enhancements-body{grid-template-columns:1fr}
+  #providerModelsDialog .model-list,.model-choice-list{grid-template-columns:1fr}
+  #providerModelsDialog .provider-models-add{flex-wrap:wrap}
   #scoringAdvanced{padding:0 12px}
   #presets .footer-actions,#workflows .footer-actions{position:static;margin-top:12px;padding:10px 0;background:var(--canvas)}
   #presets .footer-actions .primary,#presets #nextScoringSettings,#workflows .footer-actions .primary,#nextStartGrading{flex:1 1 auto;min-width:0}
@@ -1084,8 +1105,9 @@ dialog .footer-actions{margin:0;padding:14px 20px;border-top:1px solid var(--lin
 .score-input-row{display:grid;gap:6px}
 .score-quick-actions{display:flex;flex-wrap:wrap;gap:4px}
 .score-quick-btn{min-height:26px;padding:2px 8px;font-size:11.5px;border-radius:999px}
-.deduction-badges{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
-.deduction-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;background:#fff4e6;color:#9a3412;border:1px solid #fdba74}
+.deduction-badges{display:flex;flex-direction:column;align-items:flex-start;gap:5px;margin-top:6px}
+.deduction-badge{display:inline-block;max-width:100%;padding:4px 10px;border-radius:8px;font-size:11.5px;line-height:1.65;font-weight:600;overflow-wrap:anywhere;background:#fff4e6;color:#9a3412;border:1px solid #fdba74}
+.deduction-badge math{margin:0 1px}
 .deduction-badge-conflict{background:#fef2f2;color:#b91c1c;border-color:#fca5a5}
 .model-role-progress{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .role-progress-chip{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--surface-soft,#f3f6f4);color:var(--ink,#1d2b24);border:1px solid var(--line,#d6e0da)}

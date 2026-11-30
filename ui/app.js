@@ -1,10 +1,10 @@
-import {renderFeedback} from './feedback.js';
+import {renderFeedback,renderInlineFeedback} from './feedback.js';
 import {providerTemplates} from './provider-templates.js';
 import {buildAdaptationUI,createAdaptationUI} from './adaptation-ui.js';
 import {createHistoryUI} from './history.js';
 import {renderResultDetails} from './result-details.js';
 import {buildLayout,createEnhancements} from './enhancements.js';
-import {activeGradingMode,rubricPrompts} from './rubric-prompts.js';
+import {activeGradingMode,rubricPrompts,resolvePresetStrictness} from './rubric-prompts.js';
 buildLayout();buildAdaptationUI();
 const $ = id => document.getElementById(id);
 let config, state, selectedRecord, displayedRecord, currentTab = 'grading', busy = false;
@@ -36,7 +36,7 @@ function markDirty(section) {
   setSaveStatus(section, '有未保存修改，点击下一步将自动保存');
   if (section === 'grading') updateRuntimeControls();
 }
-document.querySelectorAll('#presets,#models,#workflows,#providerDialog,.runtime-settings').forEach(section=>section.addEventListener('input',e=>{if(!['presetSelect','providerSelect','workflowSelect','importFile'].includes(e.target.id))markDirty(section.id==='providerDialog'?'models':section.id||'grading');}));
+document.querySelectorAll('#presets,#models,#workflows,#providerDialog,.runtime-settings').forEach(section=>section.addEventListener('input',e=>{if(!['presetSelect','providerSelect','workflowSelect','importFile','gradingStrictness'].includes(e.target.id))markDirty(section.id==='providerDialog'?'models':section.id||'grading');}));
 window.addEventListener('beforeunload',e=>{if(dirty.size){e.preventDefault();e.returnValue='';}});
 const scoped = (url, id = workspace) => id === 'default' ? url : url + (url.includes('?') ? '&' : '?') + 'workspace=' + encodeURIComponent(id);
 const labels = { grading: '开始阅卷', presets: '阅卷方案', models: '模型接口', workflows: '评分设置', history: '历史记录' };
@@ -101,7 +101,7 @@ function renderSettings() {
   for (const [key,labelText] of Object.entries(fields)) { const label = document.createElement('label'); label.textContent = labelText; const input = document.createElement('input'); input.dataset.platform = key; const value = key === 'browser.url' ? config.browser?.url : config.platform?.[key]; input.value = key === 'successValue' ? JSON.stringify(value ?? true) : value || ''; label.append(input); $('platformFields').append(label); }
   $('verified').checked = !!config.platform?.verified;adaptationUI.render();
 }
-function renderPreset() { const p = config.presets[$('presetSelect').value]; $('gradingStrictness').value=p.scoring?.strictness || ''; for (const name of ['question','answer','rubric']) $(name).value = textField(p[name]); options($('presetWorkflow'),Object.keys(config.workflows),p.workflowId);$('workflowSelect').value=p.workflowId; $('maxScore').value = p.scoring?.maxScore || 0; $('roundStep').value = p.scoring?.roundStep || 1; $('roundMethod').value = p.scoring?.roundMethod || 'round'; renderUnits(p.scoring?.units || []);enhancements.preset();document.dispatchEvent(new Event('preset-preview-refresh')); }
+function renderPreset() { const p = config.presets[$('presetSelect').value]; $('gradingStrictness').value=resolvePresetStrictness(p); for (const name of ['question','answer','rubric']) $(name).value = textField(p[name]); options($('presetWorkflow'),Object.keys(config.workflows),p.workflowId);$('workflowSelect').value=p.workflowId; $('maxScore').value = p.scoring?.maxScore || 0; $('roundStep').value = p.scoring?.roundStep || 1; $('roundMethod').value = p.scoring?.roundMethod || 'round'; renderUnits(p.scoring?.units || []);enhancements.preset();document.dispatchEvent(new Event('preset-preview-refresh'));document.dispatchEvent(new Event('preset-strictness-sync')); }
 function renderUnits(units) { $('unitRows').replaceChildren(); for (const unit of units) addUnit(unit); }
 function addUnit(unit = {label:'',maxScore:1}) { const row = document.createElement('div'); row.className = 'unit-row'; for (const [key,title] of [['label','分项名称'],['maxScore','分项满分'],['roundStep','步长']]) { const label = document.createElement('label'); label.textContent = title; const input = document.createElement('input'); input.dataset.unit = key; input.value = unit[key] ?? (key==='roundStep'?1:''); if (key !== 'label') { input.type = 'number'; input.min = '0.5'; input.step = '0.5'; } label.append(input); row.append(label); } const remove = document.createElement('button'); remove.textContent = '删除'; remove.onclick = () => {row.remove();markDirty('presets');}; row.append(remove); $('unitRows').append(row); }
 function renderProvider() { const p = config.providers[$('providerSelect').value] || {}; for (const key of ['protocol','endpoint','apiKey','apiKeyEnv','modelsEndpoint']) $(key).value = p[key] || (key === 'protocol' ? 'chat' : ''); $('modelCatalog').textContent = (p.models || []).length ? `已获取 ${p.models.length} 个模型：${p.models.slice(0,8).join('、')}` : '尚未获取模型目录';enhancements.provider(); }
@@ -155,7 +155,8 @@ function handleAttention(events=[]) {
   playAttentionSound();
   if($('alertPopup')?.checked !== false) notice(`需要处理\n${next.message}`);
 }
-let lastRoleProgressKey = '';
+let lastRoleProgressKey = '', lastReasonKey = null;
+const cleanWarningText = s => String(s || '').replace(/\s*[(（](?:substantive|task_requirement|missing_key_step|minor_brevity|strict_detail|non_reference_method|non_verbatim_wording)[)）]/gu, '');
 function renderModelRoleProgress(record) {
   const progress = record?.modelProgress && typeof record.modelProgress === 'object' ? record.modelProgress : null;
   const entries = progress ? Object.entries(progress) : [];
@@ -184,7 +185,7 @@ function renderModelRoleProgress(record) {
 }
 function renderState() {
   handleAttention(state.events);
-  $('phase').textContent=state.phase; $('reason').textContent=state.reason || ''; $('count').textContent=`本次已提交 ${state.count} 份`;
+  $('phase').textContent=state.phase; $('count').textContent=`本次已提交 ${state.count} 份`;
   const p=config.presets[config.taskScopedConfig?config.active:config.bindings?.[state.snapshot?.taskId]||config.active],w=config.workflows[p?.workflowId];
   const diagnosisError=pageCheckError||state.diagnosisError||'';
   const completed=state.phase==='阅卷完成';
@@ -200,14 +201,14 @@ function renderState() {
   $('runtimeSummary').textContent=`${config.active} · ${rubricPrompts[activeGradingMode(p||{})].label}评分 · ${{trial:'人工确认',normal:'5秒确认',unattended:'无人值守'}[config.mode||'trial']}`;
   const snapshot=state.browserOpen&&!diagnosisError&&!completed?state.snapshot:null;
   $('browserStatus').textContent=state.browserOpen?'浏览器已连接':'未连接';$('browserStatus').classList.toggle('connected',!!state.browserOpen);
-  $('browserGuide').textContent=state.browserOpen?'在浏览器中进入具体阅卷页面，然后检查识别结果。':'打开浏览器，登录网站并进入阅卷页面。';
+  $('browserGuide').textContent=state.browserOpen?'请在弹出的浏览器中点进要批改的那道题，再点下方“检查页面”。':'先点下方“打开阅卷浏览器”，登录阅卷网站并进入批改页面。';
   $('checkTitle').textContent=checkingPage?'正在检查页面…':diagnosisError?'页面检查失败':completed?'本题阅卷已结束':snapshot?'页面已识别':'等待页面检查';
   document.querySelector('.page-check-result').dataset.status=diagnosisError?'error':snapshot?'success':'pending';
   $('checkMetrics').hidden=!snapshot;$('checkImages').textContent=snapshot?.images.length??'—';$('checkUnits').textContent=snapshot?.units.length??'—';$('checkIdentity').textContent=snapshot?.strongIdentity?'已识别':'待适配';
   $('checkError').hidden=!diagnosisError;$('checkError').textContent=diagnosisError;
   $('diagnosis').hidden=!!diagnosisError;
-  $('diagnosis').textContent=completed?'切换题目后，重新检查阅卷页面。':snapshot?(snapshot.strongIdentity?'图片、评分框和答卷 ID 已识别。':$('mode').value==='trial'?'答卷 ID 待适配，可先人工确认评分并只填分。':'自动提交需要稳定答卷 ID，请完善页面适配。'):state.browserOpen?'进入阅卷页面后，点击“检查页面”。':'连接浏览器后即可检查答卷图片和评分框。';
-  $('launchStatus').textContent=state.review?(state.countdown===null?'评分已完成，正在等待人工确认。请到下方结果区核对，或暂停后重新评分。':`评分已完成，${state.countdown}秒后提交，可暂停核对。`):state.running?'正在阅卷，可随时暂停。':state.phase==='阅卷完成'?'本题阅卷已结束。':!ready.every(([,ok])=>ok)?`请先完成${ready.filter(([,ok])=>!ok).map(([name])=>name).join('、')}。`:!state.browserOpen?'下一步：打开阅卷浏览器。':!pageReady?'下一步：检查阅卷页面并完成识别。':'准备就绪，可以开始阅卷。';
+  $('diagnosis').textContent=completed?'切换题目后，请再点一次“检查页面”。':snapshot?(snapshot.strongIdentity?'答卷图片、打分框和答卷编号都已识别成功，可以开始阅卷。':$('mode').value==='trial'?'暂未识别答卷编号：可先用“人工确认”模式只把分数填入网页，再在网页上手动提交。':'自动提交需要先识别答卷编号，请展开上方“规则与调试设置”完成配置。'):state.browserOpen?'进到批改页面后，点下方“检查页面”。':'先打开阅卷浏览器登录，再检查答卷和打分框。';
+  $('launchStatus').textContent=state.review?(state.countdown===null?'AI 已打分，正在等你确认。请在下方核对分数和评语。':`AI 已打分，${state.countdown} 秒后自动提交，点“暂停”可拦停。`):state.running?'正在自动批改中，随时可点暂停。':state.phase==='阅卷完成'?'这道题已经全部批改完了。':!ready.every(([,ok])=>ok)?`请先完成${ready.filter(([,ok])=>!ok).map(([name])=>name).join('、')}。`:!state.browserOpen?'下一步：点上方“打开阅卷浏览器”并登录。':!pageReady?'下一步：进入题目批改页，点“检查页面”。':'一切就绪，可以点击“开始阅卷”。';
   $('start').disabled=state.running || state.starting || checkingPage || !pageReady || !ready.every(([,ok])=>ok); $('pause').disabled=!(state.running || state.starting); $('diagnose').disabled=state.running || state.starting || checkingPage || !state.browserOpen; $('open').disabled=state.running || state.starting;
   $('diagnose').textContent=checkingPage?'检查中…':'检查页面';updateRuntimeControls();
   for(const id of ['saveMode','savePreset','nextScoringSettings','nextStartGrading','saveProvider','saveWorkflow','savePlatform','fetchModels','addPreset','addProvider','addProviderTemplate','addWorkflow','bind','deletePreset','deleteProvider','deleteWorkflow','copyPreset','detectUnits','clearBlank','addModelId']) $(id).disabled=state.running||state.starting||!!savingContinuation&&continuationControls.has(id);
@@ -217,7 +218,14 @@ function renderState() {
   for(const field of ['question','answer','rubric'])$(field+'Upload').disabled=state.running||state.starting;
   $('countdown').hidden=state.countdown === null; $('countdown').textContent=`${state.countdown} 秒后提交`;
   const r=state.record;
-  if(r?.state==='grading' && r.modelProgress){const seconds=Math.max(0,Math.floor((Date.now()-new Date(r.time).getTime())/1000));$('reason').textContent=(state.reason || '等待模型评分')+` · 已等待${seconds}秒`; }
+  const liveReason=(r?.state==='grading' && r.modelProgress)
+    ? `${state.reason || '等待模型评分'} · 已等待${Math.max(0,Math.floor((Date.now()-new Date(r.time).getTime())/1000))}秒`
+    : (state.reason || '');
+  const cleanedReason=cleanWarningText(liveReason);
+  if(cleanedReason !== lastReasonKey){
+    lastReasonKey=cleanedReason;
+    renderInlineFeedback($('reason'),cleanedReason);
+  }
   $('reason').hidden=!state.reason||state.reason===diagnosisError||['待开始','页面已识别'].includes(state.phase);
   renderModelRoleProgress(r);
   if(!r && !$('answerImages').children.length)$('answerImages').innerHTML='<div class="empty">开始阅卷后，这里显示当前答卷图片</div>';
@@ -254,13 +262,13 @@ function renderState() {
         row.append(quick);
         $('scores').append(row);
       }
-      $('ocr').textContent=r.result.studentAnswer || '无识别文本';
+      renderInlineFeedback($('ocr'),r.result.studentAnswer || '无识别文本');
       $('comment').value=r.result.comment || '';renderFeedback($('commentPreview'),r.result.comment || '无评语');
       $('correction').value='';
       if($('saveCorrectionRule')){$('saveCorrectionRule').checked=false;delete $('saveCorrectionRule').dataset.userToggled;}
       $('rawResult').textContent=JSON.stringify(r.result,null,2);renderResultDetails($('resultDetails'),r);
       $('dualSummary').hidden=!r.result.dualEval;
-      $('dualSummary').textContent=r.result.dualEval?`双评：${{consensus:'一致',average:'阈值内平均',arbitration:'仲裁'}[r.result.dualEval.result]} · 主评 ${r.result.dualEval.a?.score??'未通过校验'} / 复评 ${r.result.dualEval.b?.outputFailure?'未通过校验':r.result.dualEval.b?.score??'未参与'}`:'';
+      $('dualSummary').textContent=r.result.dualEval?`双评：${{consensus:'一致',average:'阈值内平均',arbitration:'仲裁'}[r.result.dualEval.result]} · 主评 ${r.result.dualEval.a?.outputFailure?.isRequestFailure?'请求异常':r.result.dualEval.a?.score??'未通过校验'} / 复评 ${r.result.dualEval.b?.outputFailure?(r.result.dualEval.b.outputFailure.isRequestFailure?'请求异常':'未通过校验'):r.result.dualEval.b?.score??'未参与'}`:'';
     }
   }
   const issueLines = Array.isArray(r?.result?.gradingIssues)
@@ -275,7 +283,11 @@ function renderState() {
       const title = document.createElement('strong');
       title.className = 'result-alert-title';
       title.textContent = '需人工重点核对';
-      const nodes = [title, ...alertLines.map(line => Object.assign(document.createElement('p'), { textContent: line }))];
+      const nodes = [title, ...alertLines.map(line => {
+        const p = document.createElement('p');
+        renderInlineFeedback(p, cleanWarningText(line));
+        return p;
+      })];
       banner.replaceChildren(...nodes);
       banner.hidden = false;
     } else {
@@ -289,7 +301,7 @@ function renderState() {
   const manualWebsiteFill=r?.snapshot?.submissionOnFill || r?.snapshot?.units?.some(u=>u.type==='click');
   if(manualWebsiteFill){$('fill').disabled=true;$('fill').title='此网站给分可能直接提交，请在网站人工确认';}
   $('submit').disabled=!state.review || !canSubmit;
-  $('submitHint').textContent=canSubmit ? (config.platform.manualSubmissionTest && !config.platform.verified ? `人工确认提交测试：每份人工确认并核验服务器回执，${config.batchLimit ? `达到本次设定的${config.batchLimit}份后自动停止。` : `本次未设置份数上限，可随时暂停。`}` : '确认提交后会等待平台响应，再处理下一份。') : '提交适配尚未实测：可只填分，再在阅卷网站手动提交。';
+  $('submitHint').textContent=canSubmit ? (config.platform.manualSubmissionTest && !config.platform.verified ? `人工确认提交测试：每份由你点确认提交并核对结果，${config.batchLimit ? `批满设定的 ${config.batchLimit} 份后自动停下。` : `未限制份数，可随时暂停。`}` : '点击“确认提交”后会自动在网页提交分数，确认成功后自动批下一份。') : '当前网站尚未开启自动提交：可点“只填入网页（不提交）”，把分数填进打分框后去阅卷网页手动提交。';
   for(const input of document.querySelectorAll('[data-score],.score-quick-btn')) input.disabled=!state.review;
   $('comment').disabled=!state.review;$('correction').disabled=!state.review;if($('saveCorrectionRule'))$('saveCorrectionRule').disabled=!state.review;updateScoreTotal();
   const visibleEvents = state.events.slice(0, 20);
@@ -429,14 +441,14 @@ $('closeWorkflowModels').onclick=()=>$('workflowModelDialog').close();
 
 $('importFile').onchange=()=>action(async()=>{const file=$('importFile').files[0];if(!file)return;if(!confirm('导入将替换当前配置，是否继续？'))return;await api('/api/import',JSON.parse(await file.text()));config=await api('/api/settings');renderSettings();notice('导入成功，请核对方案及模型后开始',true);$('importFile').value='';});
 $('workspaceSelect').onchange=()=>requestWorkspace($('workspaceSelect').value);
-$('addWorkspace').onclick=()=>action(async()=>{const result=await api('/api/workspaces',{});await refreshWorkspaces();await switchWorkspace(result.id);const name=await workspaceDialog();if(name!==null){if(!name)throw Error('任务名称不能为空');await api('/api/workspace-name',{name});config.workspaceName=name;await refreshWorkspaces();}notice('新任务已创建，已使用默认配置。请在自己的浏览器登录并选择阅卷页面。',true);});
-$('pauseAll').onclick=()=>action(async()=>{await refreshWorkspaces();await Promise.all(workspaces.map(w=>api('/api/pause',{},w.id)));notice('已请求暂停全部任务',true);});
+$('addWorkspace').onclick=()=>action(async()=>{const result=await api('/api/workspaces',{});await refreshWorkspaces();await switchWorkspace(result.id);const name=await workspaceDialog();if(name!==null){if(!name)throw Error('任务名称不能为空');await api('/api/workspace-name',{name});config.workspaceName=name;await refreshWorkspaces();}notice('新任务已创建。请打开它的阅卷浏览器登录，并进入要批改的题目页。',true);});
+$('pauseAll').onclick=()=>action(async()=>{await refreshWorkspaces();await Promise.all(workspaces.map(w=>api('/api/pause',{},w.id)));notice('已向所有任务发送暂停指令',true);});
 const enhancements=createEnhancements({getConfig:()=>config,save,action,markDirty,renderPreset,renderUnits,renderProvider,renderWorkflow,getSnapshot:()=>state.snapshot,api,refreshSettings:renderSettings,notice});
 $('historySearch').oninput=()=>{clearTimeout(historySearchTimer);historySearchTimer=setTimeout(()=>action(()=>{historyPage=1;return renderHistory();}),180);};$('historyFilter').onchange=()=>action(()=>{historyPage=1;return renderHistory();});$('arbitrationFilter').onchange=()=>action(()=>{historyPage=1;return renderHistory();});$('historyPageSize').onchange=()=>action(()=>{historyPage=1;return renderHistory();});$('historyPrev').onclick=()=>action(()=>{historyPage=Math.max(1,historyPage-1);return renderHistory();});$('historyNext').onclick=()=>action(()=>{historyPage++;return renderHistory();});
 async function workspaceDialog(deleting=false) {
   const current=workspaces.find(w=>w.id===workspace),dialog=$('workspaceDialog');
   $('workspaceDialogTitle').textContent=deleting?'删除任务':'重命名任务';
-  $('workspaceDialogHint').textContent=deleting?`将“${current?.name}”从列表移除，并关闭它的阅卷浏览器。配置、登录目录和历史会归档保留。${workspaces.length===1?'删除最后一个任务后会创建空白新任务。':''}`:'修改名称后，任务列表会立即更新。';
+  $('workspaceDialogHint').textContent=deleting?`从列表中移除“${current?.name}”并关闭它的阅卷浏览器；原有的配置、登录状态和历史记录都会备份保留。${workspaces.length===1?'删除最后一个任务后会自动新建一个空白任务。':''}`:'修改名称后，左侧任务列表会立即更新。';
   $('workspaceNameLabel').hidden=deleting;$('workspaceNameInput').required=!deleting;$('workspaceNameInput').value=current?.name||'';
   $('workspaceDialogSave').textContent=deleting?'删除任务':'保存';dialog.returnValue='';dialog.showModal();if(!deleting){$('workspaceNameInput').focus();$('workspaceNameInput').select();}
   return await new Promise(resolve=>dialog.addEventListener('close',()=>resolve(dialog.returnValue==='ok'?$('workspaceNameInput').value.trim():null),{once:true}));

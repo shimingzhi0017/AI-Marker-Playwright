@@ -109,7 +109,93 @@ export function extractResponse(json, protocol) {
   return typeof content === 'string' ? content : Array.isArray(content) ? content.map(c => c.text || '').join('') : '';
 }
 
-function buildRequestBody({ protocol, model, prompt, urls, maxOutputTokens, reasoningEffort, jsonMode, mergeSystemPrompt, temperature }) {
+function parseSseEvents(rawText) {
+  const events = [];
+  let dataLines = [];
+  const flush = () => {
+    if (!dataLines.length) return;
+    events.push(dataLines.join('\n'));
+    dataLines = [];
+  };
+  for (const rawLine of String(rawText || '').split(/\r?\n/)) {
+    if (rawLine === '') { flush(); continue; }
+    if (rawLine.startsWith(':')) continue;
+    if (rawLine.startsWith('data:')) dataLines.push(rawLine.slice(5).replace(/^ /, ''));
+  }
+  flush();
+  return events;
+}
+
+function parseSseStream(rawText, protocol) {
+  const payloads = parseSseEvents(rawText);
+  if (protocol === 'responses') {
+    let sawDone = false, completedResponse = null, lastUsage = null, doneText = '';
+    const deltaParts = [];
+    for (const payload of payloads) {
+      if (payload.trim() === '[DONE]') { sawDone = true; continue; }
+      let evt;
+      try { evt = JSON.parse(payload); } catch { continue; }
+      if (evt?.type === 'error' || evt?.error) {
+        throw Error(evt.error?.message || evt.message || (typeof evt.error === 'string' ? evt.error : '模型服务返回错误'));
+      }
+      if (evt?.type === 'response.failed') {
+        throw Error(evt.response?.error?.message || 'Responses结果未完整结束');
+      }
+      if (evt?.type === 'response.incomplete' || evt?.response?.incomplete_details) {
+        const reason = evt.response?.incomplete_details?.reason || evt.incomplete_details?.reason;
+        if (reason === 'max_output_tokens') {
+          const error = Error('Responses响应截断，结果不完整');
+          error.code = 'OUTPUT_TRUNCATED';
+          throw error;
+        }
+        throw Error('Responses结果未完整结束');
+      }
+      if (evt?.type === 'response.output_text.delta' && typeof evt.delta === 'string') deltaParts.push(evt.delta);
+      else if (evt?.type === 'response.output_text.done' && typeof evt.text === 'string') doneText = evt.text;
+      else if (evt?.type === 'response.completed' || evt?.status === 'completed') completedResponse = evt.response || evt;
+      else if (evt?.usage) lastUsage = evt.usage;
+    }
+    if (completedResponse) {
+      const extracted = extractResponse(completedResponse, 'responses');
+      const text = extracted || deltaParts.join('') || doneText;
+      const usage = extractUsage(completedResponse, 'responses') || (lastUsage ? extractUsage({ usage: lastUsage }, 'responses') : null);
+      return { text, usage };
+    }
+    if (sawDone && (deltaParts.length || doneText)) {
+      return { text: deltaParts.join('') || doneText, usage: lastUsage ? extractUsage({ usage: lastUsage }, 'responses') : null };
+    }
+    throw Error('Responses结果未完整结束');
+  }
+
+  let sawDone = false, finishReason = null, lastUsage = null;
+  const contentParts = [];
+  for (const payload of payloads) {
+    if (payload.trim() === '[DONE]') { sawDone = true; continue; }
+    let evt;
+    try { evt = JSON.parse(payload); } catch { continue; }
+    if (evt?.error) {
+      throw Error(evt.error.message || (typeof evt.error === 'string' ? evt.error : '模型服务返回错误'));
+    }
+    if (evt?.usage) lastUsage = evt.usage;
+    const choice = evt?.choices?.[0];
+    if (choice) {
+      const content = choice.delta?.content ?? choice.message?.content;
+      if (typeof content === 'string') contentParts.push(content);
+      else if (Array.isArray(content)) contentParts.push(content.map(c => c?.text || '').join(''));
+      if (choice.finish_reason) finishReason = choice.finish_reason;
+    }
+  }
+  if (finishReason === 'length') {
+    const error = Error('模型响应截断，结果不完整');
+    error.code = 'OUTPUT_TRUNCATED';
+    throw error;
+  }
+  if (finishReason && finishReason !== 'stop') throw Error('模型响应截断或未正常结束');
+  if (!finishReason && !sawDone) throw Error('模型响应截断或未正常结束');
+  return { text: contentParts.join(''), usage: lastUsage ? extractUsage({ usage: lastUsage }, 'chat') : null };
+}
+
+function buildRequestBody({ protocol, model, prompt, urls, maxOutputTokens, reasoningEffort, jsonMode, mergeSystemPrompt, temperature, stream = false }) {
   const isStructured = Boolean(prompt && typeof prompt === 'object');
   const rawSystem = isStructured ? String(prompt.system || '') : '';
   const rawUser = isStructured ? String(prompt.user || '') : String(prompt ?? '');
@@ -140,7 +226,7 @@ function buildRequestBody({ protocol, model, prompt, urls, maxOutputTokens, reas
   if (protocol === 'responses') {
     body = {
       model,
-      stream: false,
+      stream: Boolean(stream),
       ...(systemText ? { instructions: systemText } : {}),
       input: [{ role: 'user', content: [{ type: 'input_text', text: userText }, ...urls.map(u => ({ type: 'input_image', image_url: u }))] }]
     };
@@ -149,7 +235,7 @@ function buildRequestBody({ protocol, model, prompt, urls, maxOutputTokens, reas
     const messages = [];
     if (systemText) messages.push({ role: 'system', content: systemText });
     messages.push({ role: 'user', content: [{ type: 'text', text: userText }, ...urls.map(u => ({ type: 'image_url', image_url: { url: u } }))] });
-    body = { model, stream: false, messages };
+    body = { model, stream: Boolean(stream), messages };
     if (jsonMode === true) body.response_format = { type: 'json_object' };
   }
   if (maxOutputTokens) body[protocol === 'responses' ? 'max_output_tokens' : 'max_tokens'] = maxOutputTokens;
@@ -216,6 +302,34 @@ export function extractHttpErrorSummary(text) {
   return sanitized.length > 180 ? `${sanitized.slice(0, 180)}…` : sanitized;
 }
 
+async function fetchTextWithIdleTimeout(url, init, outerSignal, idleMs) {
+  const timeoutController = new AbortController();
+  const combinedSignal = outerSignal
+    ? AbortSignal.any([outerSignal, timeoutController.signal])
+    : timeoutController.signal;
+  const triggerTimeout = () => timeoutController.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+  let timer = setTimeout(triggerTimeout, idleMs);
+  const resetTimer = () => {
+    clearTimeout(timer);
+    timer = setTimeout(triggerTimeout, idleMs);
+  };
+  try {
+    const response = await fetch(url, { ...init, signal: combinedSignal });
+    resetTimer();
+    if (!response.body) return { response, text: '' };
+    const decoder = new TextDecoder();
+    let text = '';
+    for await (const chunk of response.body) {
+      if (chunk?.length) resetTimer();
+      text += decoder.decode(chunk, { stream: true });
+    }
+    text += decoder.decode();
+    return { response, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function requestModel(provider, model, prompt, images, signal, budget = { remaining: 3 }) {
   const protocol = provider.protocol || 'chat';
   const apiKey = provider.apiKey || process.env[provider.apiKeyEnv || ''];
@@ -234,12 +348,16 @@ export async function requestModel(provider, model, prompt, images, signal, budg
   const cached = capKey ? capabilityCache.get(capKey) : undefined;
   let useJsonMode = cached?.jsonModeUnsupported ? false : (protocol === 'gemini' ? provider.jsonMode !== false : provider.jsonMode === true);
   let mergeSystem = !!provider.mergeSystemPrompt || !!cached?.systemUnsupported;
+  let useStream = protocol !== 'gemini' && provider.stream !== false && !cached?.streamUnsupported;
   let upgraded = false;
   let downgradedJson = !!cached?.jsonModeUnsupported;
   let downgradedSystem = !!cached?.systemUnsupported;
+  let downgradedStream = !!cached?.streamUnsupported;
   let useTemperature = Number.isFinite(provider.temperature) && !cached?.temperatureUnsupported;
   let rateLimitRetries = 0;
+  let serverErrorRetries = 0;
   let retriedTransient = false;
+  let retriedOpaque400 = false;
 
   for (let attempt = 0; attempt < 8; attempt++) {
     signal?.throwIfAborted();
@@ -253,13 +371,19 @@ export async function requestModel(provider, model, prompt, images, signal, budg
       reasoningEffort: provider.reasoningEffort,
       jsonMode: useJsonMode,
       mergeSystemPrompt: mergeSystem,
-      temperature: useTemperature ? provider.temperature : undefined
+      temperature: useTemperature ? provider.temperature : undefined,
+      stream: useStream
     });
+    const reqHeaders = useStream ? { ...headers, Accept: 'text/event-stream, application/json' } : headers;
     let response, text;
     budget.onProgress?.({status:attempt ? 'retrying':'requesting',model,attempt:attempt+1});
     try {
-      response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.any([signal || new AbortController().signal, AbortSignal.timeout(provider.timeoutMs || DEFAULT_REQUEST_TIMEOUT_MS)]) });
-      text = await response.text();
+      ({ response, text } = await fetchTextWithIdleTimeout(
+        url,
+        { method: 'POST', headers: reqHeaders, body: JSON.stringify(body) },
+        signal,
+        provider.timeoutMs || DEFAULT_REQUEST_TIMEOUT_MS
+      ));
     } catch (cause) {
       signal?.throwIfAborted();
       const code = cause?.cause?.code || cause?.code || '';
@@ -280,9 +404,11 @@ export async function requestModel(provider, model, prompt, images, signal, budg
         await retryDelay(waitMs, signal);
         continue;
       }
-      if (!retriedTransient && response.status >= 500 && budget.remaining > 0) {
-        retriedTransient = true;
-        await retryDelay(300, signal);
+      if (serverErrorRetries < 2 && response.status >= 500 && budget.remaining > 0) {
+        serverErrorRetries++;
+        const waitMs = parseRetryAfterMs(response.headers?.get?.('retry-after')) ?? (serverErrorRetries === 1 ? 500 : 2000);
+        budget.onProgress?.({ status: 'retrying', model, message: `模型服务繁忙(${response.status})，正在重试` });
+        await retryDelay(waitMs, signal);
         continue;
       }
       if ((response.status === 400 || response.status === 422) && budget.remaining > 0) {
@@ -294,35 +420,65 @@ export async function requestModel(provider, model, prompt, images, signal, budg
         }
         const jsonRejected = useJsonMode && !downgradedJson && /response_format|json_object|text\.format|responsemimetype|structured|json mode|unsupported.*format|invalid.*format/iu.test(text);
         const systemRejected = hasStructuredSystem && !mergeSystem && !downgradedSystem && /\bsystem\b|systeminstruction|instructions|role.*not.*support|developer.*role|first message.*user/iu.test(text);
-        if (jsonRejected || systemRejected) {
+        const streamRejected = useStream && !downgradedStream && /\bstream\b|streaming/iu.test(text);
+        if (jsonRejected || systemRejected || streamRejected) {
           if (jsonRejected) { useJsonMode = false; downgradedJson = true; }
           if (systemRejected) { mergeSystem = true; downgradedSystem = true; }
+          if (streamRejected) { useStream = false; downgradedStream = true; }
           if (capKey) {
             updateCapabilityCache(capKey, {
               ...(jsonRejected ? { jsonModeUnsupported: true } : {}),
-              ...(systemRejected ? { systemUnsupported: true } : {})
+              ...(systemRejected ? { systemUnsupported: true } : {}),
+              ...(streamRejected ? { streamUnsupported: true } : {})
             });
           }
-          const reasons = [jsonRejected ? '接口不支持原生JSON格式' : '', systemRejected ? '接口不支持独立system提示' : ''].filter(Boolean).join('、');
+          const reasons = [jsonRejected ? '接口不支持原生JSON格式' : '', systemRejected ? '接口不支持独立system提示' : '', streamRejected ? '接口不支持流式输出' : ''].filter(Boolean).join('、');
           budget.onProgress?.({ status: 'retrying', model, message: `${reasons}，正在自动兼容降级重试` });
+          continue;
+        }
+        const opaqueParamRejected = !retriedOpaque400 &&
+          !/model\s*not\s*found|unknown\s*model|does\s*not\s*exist|invalid[_\s-]*api[_\s-]*key|unauthorized|insufficient[_\s-]*quota/iu.test(text) &&
+          /invalid\s+(?:request\s+)?param|bad\s+(?:request\s+)?param|illegal\s+param|unsupported\s+param|parameter.*invalid|upstream\s+400|InferHub/iu.test(text);
+        if (opaqueParamRejected) {
+          retriedOpaque400 = true;
+          useTemperature = false;
+          useJsonMode = false;
+          downgradedJson = true;
+          if (hasStructuredSystem) { mergeSystem = true; downgradedSystem = true; }
+          budget.onProgress?.({ status: 'retrying', model, message: '上游节点参数不兼容(400)，正在精简参数重试' });
+          await retryDelay(300, signal);
           continue;
         }
       }
       const summary = extractHttpErrorSummary(text);
       throw Error(summary ? `模型服务HTTP ${response.status}：${summary}` : `模型服务HTTP ${response.status}`);
     }
-    let json; try { json = JSON.parse(text); } catch { throw Error('模型接口返回HTML或无效JSON'); }
-    let result;
-    try {result=extractResponse(json,protocol);}catch(error){
-      if(error.code==='OUTPUT_TRUNCATED'&&!upgraded&&provider.maxOutputTokens&&budget.remaining>0){
-        upgraded=true;
-        budget.onProgress?.({status:'retrying',model,message:'回答达到输出上限，正在使用接口默认额度重新评分'});
-        continue;
+    const contentType = response.headers?.get?.('content-type') || '';
+    const trimmed = text.trim();
+    const isSse = /text\/event-stream/i.test(contentType) || (!trimmed.startsWith('{') && !trimmed.startsWith('[') && /^(?:data:|event:)/m.test(trimmed));
+    let result, usage;
+    if (isSse) {
+      try { ({ text: result, usage } = parseSseStream(text, protocol)); } catch (error) {
+        if (error.code === 'OUTPUT_TRUNCATED' && !upgraded && provider.maxOutputTokens && budget.remaining > 0) {
+          upgraded = true;
+          budget.onProgress?.({ status: 'retrying', model, message: '回答达到输出上限，正在使用接口默认额度重新评分' });
+          continue;
+        }
+        throw error;
       }
-      throw error;
+    } else {
+      let json; try { json = JSON.parse(text); } catch { throw Error('模型接口返回HTML或无效JSON'); }
+      try { result = extractResponse(json, protocol); } catch (error) {
+        if (error.code === 'OUTPUT_TRUNCATED' && !upgraded && provider.maxOutputTokens && budget.remaining > 0) {
+          upgraded = true;
+          budget.onProgress?.({ status: 'retrying', model, message: '回答达到输出上限，正在使用接口默认额度重新评分' });
+          continue;
+        }
+        throw error;
+      }
+      usage = extractUsage(json, protocol);
     }
     if (!result.trim()) throw Error('模型返回空正文');
-    const usage = extractUsage(json, protocol);
     if (usage) budget.onUsage?.(usage);
     return result;
   }

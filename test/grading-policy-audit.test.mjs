@@ -365,3 +365,128 @@ test('E2E: implicit over-deduction and hidden deduction trigger bounded single r
   assert.equal(filled, false);
   assert.equal(records.at(-1).state, 'paused');
 });
+
+test('deduction sum mismatch recovers after HTTP timeout retry or escalates cleanly to dual-eval arbitration', async t => {
+  const counts = new Map();
+  const secondaryPrompts = [];
+  let scenario = 'timeout_then_recover';
+
+  const cleanResult = score => ({
+    gradingMode: 'lenient',
+    score,
+    studentAnswer: 'v=6m/s; x=9.6m',
+    comment: `第（1）问得2分。总分：${score}分。`,
+    recognition: { status: 'clear', coverageChecked: true, notes: [], issues: [] },
+    gradingIssues: [],
+    subScores: [],
+    scoringDetails: [
+      {
+        label: '第（1）问', maxScore: 4, score: 2, reason: '漏计竖直分量及结果错误，扣2分，得2分。',
+        deductions: [{ points: 2, category: 'substantive', evidence: '漏计竖直分量及结果错误' }]
+      },
+      {
+        label: '第（2）问', maxScore: 6, score: score - 2, reason: `扣${8 - score}分，得${score - 2}分。`,
+        deductions: [{ points: 8 - score, category: 'substantive', evidence: '结果错误' }]
+      }
+    ]
+  });
+
+  const badDeductionSum = {
+    ...cleanResult(6),
+    scoringDetails: [
+      {
+        label: '第（1）问', maxScore: 4, score: 2, reason: 'A1与结果分不给，扣2分，实得2分。',
+        deductions: [{ points: 1, category: 'substantive', evidence: '合并漏计竖直分量与结果分' }]
+      },
+      cleanResult(6).scoringDetails[1]
+    ]
+  };
+
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    const model = body.model;
+    const n = (counts.get(model) || 0) + 1;
+    counts.set(model, n);
+    if (model === 'secondary') {
+      secondaryPrompts.push(body.messages.map(m => typeof m.content === 'string' ? m.content : m.content.filter(p => p.type === 'text').map(p => p.text).join('\n')).join('\n'));
+      if (scenario === 'timeout_then_recover' && n === 1) {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        if (!res.destroyed && !res.writableEnded) res.end('{}');
+        return;
+      }
+      if (scenario === 'timeout_then_recover' && n === 2) {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(badDeductionSum) } }] }));
+        return;
+      }
+      if (scenario === 'escalate_to_arb' || scenario === 'arb_fails') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(badDeductionSum) } }] }));
+        return;
+      }
+    }
+    const payload = model === 'primary'
+      ? cleanResult(7)
+      : model === 'arbitration' && scenario === 'arb_fails'
+        ? badDeductionSum
+        : cleanResult(6);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(payload) } }] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  const cfg = {
+    workflowId: 'w',
+    answer: 'v1=12m/s; x=26.4m',
+    rubric: '第（1）问：满分4分\n第（2）问：满分6分\n学科：物理。\n评分口径：宽松；给分方式为按要点／步骤给分。',
+    scoring: { strictness: 'lenient', maxScore: 10, units: [] }
+  };
+  const settings = {
+    requestBudget: 8,
+    providers: { p: { endpoint: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'fixture', timeoutMs: 90 } },
+    workflows: {
+      w: {
+        model: { provider: 'p', model: 'primary' },
+        dualEval: {
+          enabled: true,
+          questionType: 'subjective',
+          threshold: 2,
+          secondary: { provider: 'p', model: 'secondary' },
+          arbitration: { provider: 'p', model: 'arbitration' }
+        }
+      }
+    }
+  };
+
+  // Scenario 1: Secondary times out once, then returns bad deduction sum, gets targeted retry prompt and recovers cleanly.
+  const recovered = await grade(cfg, settings, []);
+  assert.equal(counts.get('secondary'), 3);
+  assert.equal(counts.get('arbitration') || 0, 0);
+  assert.doesNotMatch(secondaryPrompts[1], /上一版未通过校验/);
+  assert.match(secondaryPrompts[2], /maxScore-deductions各points之和=score/);
+  assert.equal(recovered.dualEval.result, 'average');
+  assert.equal(recovered.formatWarning, undefined);
+  assert.equal(recovered.score, 6.5);
+
+  // Scenario 2: Unresolved deduction sum conflict after secondary retry escalates automatically to arbitration and resolves cleanly.
+  counts.clear();
+  secondaryPrompts.length = 0;
+  scenario = 'escalate_to_arb';
+  const arbitrated = await grade(cfg, settings, []);
+  assert.equal(counts.get('secondary'), 2);
+  assert.equal(counts.get('arbitration'), 1);
+  assert.equal(arbitrated.dualEval.result, 'arbitration');
+  assert.equal(arbitrated.score, 6);
+  assert.equal(arbitrated.formatWarning, undefined);
+  assert.match(arbitrated.formatNote, /初评存在评分自洽或口径冲突，已由仲裁模型独立重新评分/);
+
+  // Scenario 3: If arbitration itself still fails consistency, formatWarning is retained for manual confirmation.
+  counts.clear();
+  scenario = 'arb_fails';
+  const stillBroken = await grade(cfg, settings, []);
+  assert.equal(stillBroken.dualEval.result, 'arbitration');
+  assert.match(stillBroken.formatWarning, /分项扣分明细与得分矛盾/);
+});

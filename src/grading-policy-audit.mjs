@@ -139,6 +139,21 @@ export const DEDUCTION_CATEGORIES = Object.freeze({
 const FORBIDDEN_In_NON_STRICT = new Set(['strict_detail', 'non_reference_method', 'non_verbatim_wording']);
 const FORBIDDEN_IN_LENIENT = new Set(['strict_detail', 'non_reference_method', 'non_verbatim_wording', 'minor_brevity', 'missing_key_step']);
 
+export function isExemptLenientMissingStep(item, deduction) {
+  if (item?.score === 0) return true;
+  if (Array.isArray(item?.deductions) && item.deductions.some(d =>
+    d && Number(d.points) > 0 && typeof d.category === 'string' &&
+    ['substantive', 'task_requirement'].includes(d.category.trim())
+  )) {
+    return true;
+  }
+  const combined = `${item?.reason || ''} ${deduction?.evidence || ''}`;
+  if (/(?:只写(?:了)?(?:最终)?答案|仅写(?:了)?(?:最终)?答案|无(?:任何)?(?:有效)?(?:解题)?过程|未写(?:任何)?(?:解题)?过程|没有(?:写)?(?:解题)?过程)/u.test(combined)) {
+    return true;
+  }
+  return /(?:(?:最终)?(?:答案|结果|结论|数值)(?:错误|有误|不符|不正确)|与(?:正确|标准)(?:结果|答案)[^。；\n]{0,20}不符|未(?:得到|给出|算出)正确(?:最终)?(?:结果|答案)|实质(?:物理|数学|化学|生物|学科)?(?:关系)?错误)/u.test(String(item?.reason || ''));
+}
+
 function collectStructuredDeductionIssues(allDetails, settings, expected) {
   if ((expected !== 'lenient' && expected !== 'normal') || settings.useCustomPrompt) return [];
   const forbidden = expected === 'lenient' ? FORBIDDEN_IN_LENIENT : FORBIDDEN_In_NON_STRICT;
@@ -150,7 +165,7 @@ function collectStructuredDeductionIssues(allDetails, settings, expected) {
       if (!d || !(Number(d.points) > 0) || typeof d.category !== 'string') continue;
       const cat = d.category.trim();
       if (!forbidden.has(cat)) continue;
-      if (cat === 'missing_key_step' && item.score === 0) continue;
+      if (cat === 'missing_key_step' && isExemptLenientMissingStep(item, d)) continue;
       const desc = DEDUCTION_CATEGORIES[cat] || cat;
       issues.push(`${rubricPrompts[expected].label}口径禁止按“${desc}”(${cat})扣分（${label}扣${d.points}分${d.evidence ? `：${d.evidence}` : ''}）。`);
     }
@@ -361,9 +376,9 @@ export function gradingPolicyIssues(config, result) {
 
 export function policyRetryPrompt(prompt, config, result, issues) {
   const mode = activeGradingMode(config);
-  const hasConsistency = issues.some(issue => /评语与(?:得分|总分)矛盾|暗扣/u.test(issue));
+  const hasConsistency = issues.some(issue => /评语与(?:得分|总分)矛盾|扣分明细与得分矛盾|暗扣/u.test(issue));
   const consistencyHint = hasConsistency
-    ? '同时逐项核对comment、每项scoringDetails.reason中的得分/扣分表述与该项score及总分是否完全一致，消除自相矛盾与暗扣；'
+    ? '同时逐项核对comment、每项scoringDetails.reason、deductions各笔points合计与该项score（须满足maxScore-deductions各points之和=score，合并多点失分时points填合并分值或拆成多条）及总分是否完全一致，消除自相矛盾与暗扣；'
     : '';
   const modeGuidance = mode === 'lenient'
     ? '宽松口径下，只要最终答案正确且写有相关解题过程即可给满分，不苛求过程是否严谨或完整；'

@@ -6,14 +6,14 @@ export function buildAdaptationUI() {
   <p class="hint">选择内置网站方案即可带入整套适配规则；也可添加自定义方案，按步骤自行调试。</p>
   <div class="controls"><label>网站方案<select id="adaptGroup"></select></label><button id="adaptTemplate">从内置方案添加</button><button id="adaptDelete">删除方案</button></div>
   <div class="form-grid"><label>分组名称<input id="adaptName"></label><label>匹配网址<input id="adaptUrl" placeholder="https://网站/阅卷路径"></label></div>
-  <p class="hint">相同域名按路径及#路由前缀匹配，优先使用更具体的分组。考试参数不参与匹配。</p>
+  <p class="hint">填写阅卷页面的网址前缀即可（不用带单次考试参数）；同一网站有多个配置时，自动使用网址最接近的那一个。</p>
   <div class="actions"><button id="adaptSave" class="primary">保存分组</button><button id="adaptInspect">1. 检查页面</button></div>
   <div class="adapt-status" id="adaptStatus">尚未检查页面</div>
-  <details id="adaptCustomSteps"><summary>自行调试与修正规则</summary><h3>2. 点选修正</h3><div class="actions">
+  <details id="adaptCustomSteps"><summary>手动框选页面位置与测试提交</summary><h3>2. 去网页上点选对应位置</h3><div class="actions">
   <button data-adapt-pick="imageSelector">选答卷图片</button><button data-adapt-pick="scoreSelector">选评分框</button><button data-adapt-pick="submitSelector">选提交按钮</button><button data-adapt-pick="paperIdSelector">选答卷编号</button><button data-adapt-pick="taskIdSelector">选题号</button><button data-adapt-pick="completionSelector">选完成提示</button></div>
-  <p class="hint">点选后切到阅卷网页点击对应位置。程序只选取元素，不触发网页按钮。相同评分框可在高级规则中扩大选择范围。</p>
-  <h3>3. 填分测试</h3><label>测试分数（多个评分框用逗号分隔）<input id="adaptScores" placeholder="例如：2 或 2,3"></label><div class="actions"><button id="adaptFill">只填测试分数</button></div>
-  <h3>4. 提交验证</h3><p class="hint">确认网页中答卷和测试分数正确，再开始记录并自行点击网站提交。换卷后核验实际提交接口。</p>
+  <p class="hint">点上方按钮再去阅卷网页点一下对应位置即可，不会真的触发提交。如果网页上有多个相同格式的打分框，可在下方“高级规则”调整。</p>
+  <h3>3. 测试填入分数</h3><label>测试分数（多个打分框用逗号隔开）<input id="adaptScores" placeholder="例如：2 或 2,3"></label><div class="actions"><button id="adaptFill">只填测试分数</button></div>
+  <h3>4. 录制并验证提交</h3><p class="hint">确认网页上的答卷和刚才填入的测试分数没问题后，点“开始记录”，再去网页里手动点一次提交，让工具识别提交接口。</p>
   <div class="actions"><button id="adaptRecord">开始记录手动提交</button><button id="adaptRefresh">刷新录制结果</button></div>
   <label>选择提交接口<select id="adaptCandidate"></select></label>
   <details><summary>查看接口记录（常见凭据已遮盖）</summary><pre id="adaptNetwork"></pre></details>
@@ -95,11 +95,21 @@ export function createAdaptationUI({getConfig,api,action,notice,refresh,markDirt
     $('adaptGroup').replaceChildren(...list.map(g=>{const option=document.createElement('option');option.value=g.id;option.textContent=g.name;return option;}));$('adaptGroup').value=selected || '';
     websiteOptions();
     recorded=false;showRecording({candidates:[],message:'尚未录制提交接口；先检查页面并完成测试填分。'});
-    const group=current();$('adaptDelete').hidden=!group || !!group.templateId;$('adaptDelete').textContent='删除自定义网站';$('adaptName').value=group?.name || '';$('adaptUrl').value=group?.url || '';
+    const group=current();$('adaptDelete').hidden=!group || !!group.templateId || isDefaultZhixueGroup(group);$('adaptDelete').textContent='删除自定义网站';$('adaptName').value=group?.name || '';$('adaptUrl').value=group?.url || '';
     $('websiteAddress').textContent=group?.url || '';$('websiteAddress').title=group?.url || '';
     for(const input of document.querySelectorAll('[data-platform]')){const key=input.dataset.platform;const value=key==='browser.url'?group?.url:group?.platform?.[key];input.value=key==='successValue'?JSON.stringify(value??true):value || '';}
     $('verified').checked=!!group?.platform?.verified;
-    $('adaptStatus').textContent=group?.platform?.verified?'此方案已核验；修改规则后需要重新验证。':group?.templateId==='zhixue'?'智学网内置方案已调通，自动识别当前答卷和提交回执；无需按任务重复调试。':group?.templateId?'使用内置网站适配，自动提交尚需实测；可展开自行调试。':'自定义方案：可检查页面、点选修正和测试填分。';
+    $('adaptStatus').textContent=group?.platform?.verified
+      ? '该网站配置已验证通过；如果修改了下方规则，需要重新验证一次。'
+      : group?.templateId==='zhixue'
+        ? '智学网内置方案已就绪：可自动识别答卷并确认提交成功，无需额外调试。'
+        : isDefaultZhixueGroup(group)
+          ? (getConfig()?.selectedAdaptationGroupId
+            ? '已选择智学网：可自动识别答卷并确认提交成功，无需额外调试。'
+            : '若使用智学网，在上方下拉框选“智学网”即可；当前已按默认智学网地址连接。')
+          : group?.templateId
+            ? '已加载该网站的预设规则；开启自动提交前需先测试验证一次，也可展开下方设置微调。'
+            : '自定义网站：请先点“检查页面”，再按提示去网页上点选图片和打分框位置。';
   }
   $('adaptUrl').oninput=()=>{const input=document.querySelector('[data-platform="browser.url"]');if(input)input.value=$('adaptUrl').value;};
   document.querySelector('[data-platform="browser.url"]')?.addEventListener('input',event=>{$('adaptUrl').value=event.target.value;});
