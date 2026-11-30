@@ -1,10 +1,10 @@
 # AI阅卷工作台
 
-面向教师的本地可视化 AI 阅卷工作台。源码更新：**2026-11-21**；已发布的 Windows 便携包版本：**v2026.10.30**。本轮为源码更新，下载链接仍指向现有发布包。
+面向教师的本地可视化 AI 阅卷工作台。源码更新：**2026-11-30**；Windows 便携包：**v2026.11.30**。
 
 从“开始阅卷”主流程出发，完成评分方案、模型配置、页面检查、自动评分、人工确认、历史追踪与结果导出。
 
-[下载 Windows 便携版 ZIP](https://github.com/shimingzhi0017/AI-Marker-Playwright/releases/latest/download/AI-Marker-Playwright-portable.zip) · [查看 v2026.10.30 发布说明](https://github.com/shimingzhi0017/AI-Marker-Playwright/releases/tag/v2026.10.30)
+[下载 Windows 便携版 ZIP](https://github.com/shimingzhi0017/AI-Marker-Playwright/releases/latest/download/AI-Marker-Playwright-portable.zip) · [查看 v2026.11.30 发布说明](https://github.com/shimingzhi0017/AI-Marker-Playwright/releases/tag/v2026.11.30)
 
 ## 当前版本亮点
 
@@ -14,6 +14,13 @@
 - **人工确认**：评分结果、识别内容和评分理由可在提交前检查与修改。
 - **任务与历史**：支持独立并发任务、暂停、历史详情以及 JSON、CSV、带图 HTML 导出。
 - **Windows 便携版**：ZIP 内置运行所需组件，解压后双击“启动工作台.cmd”即可使用，无需单独安装 Node.js。
+
+## 2026-11-30 更新
+
+- **模型接口更稳健**：改进流式响应解析、超时与重试处理，并在接口不支持特定参数时自动降级。
+- **评分审计更准确**：加强宽松口径的扣分核验，避免把实质性扣分误判为“缺少关键步骤”；同步核对评语、扣分项和最终得分。
+- **阅卷操作更清晰**：补充方案校准说明、模型列表搜索、任务概览与结果复核提示，并优化相关交互。
+- **Windows 启动更可靠**：加强 Node.js 和依赖检测，为依赖安装提供备用源回退。
 
 ## 2026-11-21 本地源码优化
 
