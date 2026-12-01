@@ -307,7 +307,14 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
     const formatNote = corroboratesRepair
       ? repairedTotalWarnings.map(warning => warning.replace(/；已按(?:两者一致的|分项)合计修正，请人工确认。$/u, '；主评、复评逐项核对一致，已交叉验证修正结果。')).join('\n')
       : undefined;
-    const subScores = (a.subScores || []).map((s, i) => ({ ...s, score: (s.score + b.subScores[i].score) / 2, comment: [s.comment, b.subScores[i].comment].filter(Boolean).join('\n') }));
+    const configuredUnits = config.scoring?.units || [];
+    const aSubs = Array.isArray(a.subScores) ? a.subScores : [];
+    const bSubs = Array.isArray(b.subScores) ? b.subScores : [];
+    const canAverageSubScores = configuredUnits.length > 0 && aSubs.length === configuredUnits.length && bSubs.length === configuredUnits.length &&
+      aSubs.every((s, i) => Number.isFinite(s?.score) && Number.isFinite(bSubs[i]?.score));
+    const subScores = canAverageSubScores
+      ? aSubs.map((s, i) => ({ ...s, score: (s.score + bSubs[i].score) / 2, comment: [s.comment, bSubs[i].comment].filter(Boolean).join('\n') }))
+      : [];
     const scoringDetails = a.scoringDetails?.length && b.scoringDetails?.length && a.scoringDetails.length === b.scoringDetails.length &&
       a.scoringDetails.every((item, i) => Number.isFinite(item.score) && Number.isFinite(b.scoringDetails[i]?.score))
       ? a.scoringDetails.map((item, i) => {

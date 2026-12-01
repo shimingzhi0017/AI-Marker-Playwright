@@ -60,7 +60,7 @@ export class Runner {
         const decision = await this.review(record, reviewMode);
         signal.throwIfAborted();
         if (decision === 'stop') { record.state = 'paused'; this.store.save(record); return { count: this.count, reason: '用户停止，评分已保存' }; }
-        const scores = record.result.subScores.length ? record.result.subScores.map(s => s.score) : [record.result.score];
+        const scores = Array.isArray(record.result.subScores) && record.result.subScores.length ? record.result.subScores.map(s => s.score) : [record.result.score];
         await this.platform.fill(snapshot, scores);
         signal.throwIfAborted();
         if (decision === 'fill') { record.state = 'filled'; this.store.save(record); return { count: this.count, reason: '已填分，等待用户在网站提交' }; }

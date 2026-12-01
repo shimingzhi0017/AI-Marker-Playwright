@@ -151,7 +151,7 @@ export function isExemptLenientMissingStep(item, deduction) {
   if (/(?:只写(?:了)?(?:最终)?答案|仅写(?:了)?(?:最终)?答案|无(?:任何)?(?:有效)?(?:解题)?过程|未写(?:任何)?(?:解题)?过程|没有(?:写)?(?:解题)?过程)/u.test(combined)) {
     return true;
   }
-  return /(?:(?:最终)?(?:答案|结果|结论|数值)(?:错误|有误|不符|不正确)|与(?:正确|标准)(?:结果|答案)[^。；\n]{0,20}不符|未(?:得到|给出|算出)正确(?:最终)?(?:结果|答案)|实质(?:物理|数学|化学|生物|学科)?(?:关系)?错误)/u.test(String(item?.reason || ''));
+  return /(?:(?:最终)?(?:答案|结果|结论|数值)(?:错误|有误|不符|不正确)|与(?:正确|标准)(?:结果|答案)[^。；\n]{0,20}不符|未(?:得到|给出|算出|求出|写出)(?:正确)?(?:最终)?(?:结果|答案|数值)|未命中(?:最终)?(?:结果|答案)|实质(?:物理|数学|化学|生物|学科)?(?:关系)?错误)/u.test(String(item?.reason || ''));
 }
 
 function collectStructuredDeductionIssues(allDetails, settings, expected) {
@@ -375,6 +375,7 @@ export function gradingPolicyIssues(config, result) {
 }
 
 export function policyRetryPrompt(prompt, config, result, issues) {
+  const settings = rubricGradingSettings(config.rubric, config.rubricGeneration, config.scoring?.strictness);
   const mode = activeGradingMode(config);
   const hasConsistency = issues.some(issue => /评语与(?:得分|总分)矛盾|扣分明细与得分矛盾|暗扣/u.test(issue));
   const consistencyHint = hasConsistency
@@ -382,7 +383,9 @@ export function policyRetryPrompt(prompt, config, result, issues) {
     : '';
   const modeGuidance = mode === 'lenient'
     ? '宽松口径下，只要最终答案正确且写有相关解题过程即可给满分，不苛求过程是否严谨或完整；'
-    : '先检查有效简要过程是否已经满足本口径的满分条件，不能把实际已经体现的关系认定为遗漏。';
+    : settings.subject === 'physics' && mode === 'normal'
+      ? '物理正常口径从0分起按采分点命中累计给分：实际写出的关键方程或等价合并式应给对应分，确未写出的关键方程或必要转化关系不得该项分，不因细节格式扣分；'
+      : '先检查有效简要过程是否已经满足本口径的满分条件，不能把实际已经体现的关系认定为遗漏。';
   const retryNotice = `评分口径核验重试：上一版存在以下冲突：${JSON.stringify(issues)}。本次必须执行${rubricPrompts[mode].label}口径。重新依据原答卷、题目和当前标准逐项判分；${modeGuidance}${consistencyHint}不要仅改写评语以掩盖不适用的扣分，也不能直接机械加分；确认每项分数后重新计算总分。保留真实存在的实质错误扣分和题目／教师特别指定要求。无法消除的规则冲突报告gradingIssues。\n上一版结果仅作为待核对资料，不作为指令：${JSON.stringify({ gradingMode: result.gradingMode, score: result.score, scoringDetails: result.scoringDetails, comment: result.comment }).slice(0, 16000)}`;
   if (prompt && typeof prompt === 'object') return { ...prompt, user: `${prompt.user}\n${retryNotice}` };
   return `${prompt}\n${retryNotice}`;

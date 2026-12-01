@@ -47,7 +47,7 @@ function isExemptLenientMissingStep(item, deduction) {
   if (/(?:只写(?:了)?(?:最终)?答案|仅写(?:了)?(?:最终)?答案|无(?:任何)?(?:有效)?(?:解题)?过程|未写(?:任何)?(?:解题)?过程|没有(?:写)?(?:解题)?过程)/u.test(combined)) {
     return true;
   }
-  return /(?:(?:最终)?(?:答案|结果|结论|数值)(?:错误|有误|不符|不正确)|与(?:正确|标准)(?:结果|答案)[^。；\n]{0,20}不符|未(?:得到|给出|算出)正确(?:最终)?(?:结果|答案)|实质(?:物理|数学|化学|生物|学科)?(?:关系)?错误)/u.test(String(item?.reason || ''));
+  return /(?:(?:最终)?(?:答案|结果|结论|数值)(?:错误|有误|不符|不正确)|与(?:正确|标准)(?:结果|答案)[^。；\n]{0,20}不符|未(?:得到|给出|算出|求出|写出)(?:正确)?(?:最终)?(?:结果|答案|数值)|未命中(?:最终)?(?:结果|答案)|实质(?:物理|数学|化学|生物|学科)?(?:关系)?错误)/u.test(String(item?.reason || ''));
 }
 function appendDeductionBadges(container, item, expectedMode, rolePrefix = '') {
   const list = Array.isArray(item?.deductions) ? item.deductions.filter(d => d && Number(d.points) > 0) : [];
@@ -63,10 +63,24 @@ function appendDeductionBadges(container, item, expectedMode, rolePrefix = '') {
     const forbidden = (expectedMode === 'lenient' && FORBIDDEN_LENIENT.has(cat) && !(cat === 'missing_key_step' && isExemptLenientMissingStep(item, d))) ||
       (expectedMode === 'normal' && FORBIDDEN_NORMAL.has(cat));
     const roleLabel = d.role || rolePrefix;
-    const prefix = roleLabel ? `[${roleLabel}] ` : '';
-    const badge = formattedNode('span', `${prefix}-${d.points}分 · ${DEDUCTION_LABELS[cat] || cat || '扣分'}${d.evidence ? `（${d.evidence}）` : ''}`);
+    const badge = node('div');
     badge.className = 'deduction-badge' + (forbidden ? ' deduction-badge-conflict' : '');
     if (cat) badge.dataset.category = cat;
+    if (roleLabel) {
+      const roleEl = node('span', `[${roleLabel}]`);
+      roleEl.className = 'deduction-role';
+      badge.append(roleEl, document.createTextNode(' '));
+    }
+    const ptsEl = node('span', `-${d.points}分`);
+    ptsEl.className = 'deduction-points';
+    const metaEl = node('span', ` · ${DEDUCTION_LABELS[cat] || cat || '扣分'}`);
+    metaEl.className = 'deduction-meta';
+    badge.append(ptsEl, metaEl);
+    if (d.evidence) {
+      const evEl = formattedNode('span', `（${d.evidence}）`);
+      evEl.className = 'deduction-evidence';
+      badge.append(evEl);
+    }
     wrap.append(badge);
   }
 }
@@ -223,7 +237,17 @@ export function renderResultDetails(container, record, history = false) {
       const row=node('tr');
       const cells=dual ? [label,value(a?.score),value(b?.score),value(f?.score),ambiguous ? '标签重复，需人工核对' : a && b ? a.score === b.score ? '分数一致' : '分数不一致' : '明细缺失或标签不对应'] : [label,value(f?.score),value(f?.maxScore),f?.reason || f?.comment || '见下方评分依据'];
       cells.forEach((t,index)=>{
-        const cell=index===0 || (!dual && index===3) ? formattedNode('td',t) : node('td',t);
+        let cell;
+        if(dual && index===4){
+          cell=node('td');
+          const statusEl=node('span',t);
+          statusEl.className='check-status-text';
+          if(t==='分数一致')statusEl.dataset.tone='match';
+          else if(t==='分数不一致')statusEl.dataset.tone='diff';
+          cell.append(statusEl);
+        } else {
+          cell=index===0 || (!dual && index===3) ? formattedNode('td',t) : node('td',t);
+        }
         if(index===0)cell.className='scoring-label-cell';
         if(!dual && index===3)appendDeductionBadges(cell,f,result?.expectedGradingMode);
         if(dual && index===4){

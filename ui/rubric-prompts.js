@@ -12,6 +12,12 @@ const humanitiesRubricPrompts = {
   lenient: '主观题优先识别学生已表达的核心观点、有效采分点与合理文本或材料依据，认可同义概括和简要有效表述；已覆盖核心要求时给该小问满分，不完整时按已体现的有效要点给对应部分分，不得仅因未照抄参考原词判零。默写与限定词形的客观题仍按标准答案逐项判定，作文与开放论述按实际任务维度评价。'
 };
 
+const physicsRubricPrompts = {
+  strict: '物理计算解答题实行“按采分点正确得分、逐项累加”，并在逐项命中关键物理方程、必要转化关系与正确结果的基础上，额外核查原始基本方程、单位、正方向及条件说明等书写规范细节；细节缺失按明确条款扣分，不因答案正确免除。',
+  normal: '物理计算解答题实行“从0分起按采分点命中累计给分”：标准规定的每个独立物理方程、必要状态/对象转化关系与最终结果，命中哪项给哪项分（等价方程或合并列式明确体现对应物理关系即算命中）；缺写关键物理方程或必要转化关系时，即使最终答案正确也不给该项分，不因常规代数简写或非关键格式细节扣分。',
+  lenient: '物理计算解答题在宽松口径下以正确结果与相关过程优先：只要最终答案正确且实际写有相关解题过程，即使缺少部分过程性/过渡性方程或中间说明，仍可直接给该小问满分（不扣缺过程分）；完全只写答案无过程不给过程分；答案错误或未得出正确结果时回到正向采分点累加，写对几个独立方程就累计给几分。'
+};
+
 export const rubricPrompts = {
   strict: { label:'严格', text:'解答题要求答案正确、必要过程完备，并核对本题适用的单位、原始方程或等价基本关系、符号及条件说明等细节。生成标准时逐项明确必写内容、遗漏的确定扣分及上限；正确结果不能抵消过程或细节失分。认可有效替代解法，不要求照抄参考答案；不对本题不适用的单位或形式要求扣分。' },
   normal: { label:'正常', text:'需要过程的解答题，答案正确且写有相关有效过程应给分，不因过程不完整判零；过程足以支持结论（关键方程、必要计算、推理依据或论证环节已充分体现）时给该小问满分，否则按已体现的有效内容给部分分，实际缺少关键依据时即使答案正确也按明确条款扣分。认可有效合并步骤，不把常规简写、重复说明或不影响含义的格式差异当成缺失；完全只写答案、没有过程的过程题不给过程分，仅按标准明确规定给答案分。' },
@@ -43,10 +49,10 @@ export const rubricSubjects = {
   },
   physics: {
     label:'物理',
-    focus:'区分物理概念、模型、规律选择、列式、计算及实验分析；仅要求本题必要的方向、单位、有效数字与适用条件。认可等价公式和合理解法，公式中的符号含义必须一致。',
-    strict:'明确物理模型、规律适用条件、原始方程或等价基本关系及必要方向约定。只有数值代入式或最终结果而缺少标准要求的基本关系时，扣对应过程分；最终有量纲结果缺单位、明确写错单位或缺少必需说明，按生成标准确定条款扣分。有效数字仅在题目或教师明确要求时计分；不同有效解法按其自身基本关系评价。',
-    normal:'计算类解答题答案正确且实际写有任何相关、有效的物理关系、公式、列式或推导时应给分，不因过程不完整判零；过程足以支持结论给满分，否则按已体现的有效内容给部分分。过程分主要看关键方程和物理关系是否正确，最终结果通常占该小问1—2分，具体遵守教师分配及得分步长；不把每次代入或中间运算单独设分。认可等价公式及不同合理解法。方程正确而局部计算错误时保留方程分，单位问题按明确规则处理，避免同一错误重复扣分。',
-    lenient:'物理计算解答题只要答案正确且实际写有相关解题过程（如物理关系、公式、列式、运算或简要推导）即可给该小问满分，过程是否严谨、完整不重要，不得因跳步、过程不完整或不够严谨而扣分或判零；完全只写答案时不给过程分。允许省略原始方程、中间代入、常规运算和重复说明，认可等价公式与符号简写，不影响含义的单位省略不扣分。答案错误或存在错误物理规律、关键方向及量纲矛盾时，按已体现的有效内容给部分分。'
+    focus:'以“从0分起按采分点正确得分、逐项累加”为基本逻辑：写对独立关键物理方程或必要转化关系得对应过程分，算出正确结果再得结果分；区分物理概念、模型、规律选择与适用条件，认可等价公式和合理解法（符号含义须自洽）。',
+    strict:'先按正常口径逐项核对关键物理方程、必要转化关系与最终结果命中，再额外核查原始基本方程（非直接套用未推导的二级结论）、有量纲终值单位、必要正方向/符号约定及条件说明；细节缺失按标准明确条款扣分（不因答案正确免除，同类细节不重复扣分），有效数字仅在题设或教师明确要求时计分。',
+    normal:'严格执行“按采分点命中累计给分”：每个独立关键物理方程、必要状态/对象转化关系及最终结果均须命中才得对应分（等价方程或合并列式明确体现对应关系同等命中），缺少关键方程或必要转化关系时即使答案正确也不得该项分；最终结果通常占该小问1—2分并遵守教师分配及步长。方程正确仅代入或代数算错时保留已写对的方程分、不得结果分；常规代入与不影响含义的单位简写不扣分。',
+    lenient:'答案正确且写有相关解题过程（如物理关系、公式、列式、运算或简要推导）时，即使缺少部分过程性/过渡性方程或说明，仍可直接给该小问满分；完全只写答案无过程不给过程分。答案错误、未求出结果或存在实质物理错误时，回到正向采分点累加：写对哪几条独立方程就累计给几分，错误结果不得结果分。'
   },
   chemistry: {
     label:'化学',
@@ -92,7 +98,7 @@ export function rubricRequirements(subject,strictness='normal') {
   if(!subject)return level.text;
   const entry=rubricSubjects[subject];
   if(!entry)throw Error('学科选项无效');
-  const levelText=HUMANITIES_SUBJECTS.has(subject)?humanitiesRubricPrompts[strictness]:level.text;
+  const levelText=HUMANITIES_SUBJECTS.has(subject)?humanitiesRubricPrompts[strictness]:subject==='physics'?physicsRubricPrompts[strictness]:level.text;
   return `学科：${entry.label}；答案要求：${level.label}。\n${entry.focus}\n${levelText}\n${entry[strictness]}\n只根据本题、参考答案和教师明确设置编写规则；模板不能增加题目未要求的条件。客观题按标准逐项判定，不能擅自增加部分分。宽严不改变总分、分值分配和得分步长，不得猜补看不清或未书写的内容。`;
 }
 
@@ -116,7 +122,7 @@ const holisticTeacherRules = '编写顺序：先定整体评价项及满分，�
 
 const humanitiesTeacherRules = '编写顺序：先定顶层评分项及满分（主观题默认一主问一项，各采分点、材料/文本结合、同义概括边界与模块/主体限定为项内细则，仅教师明确要求分开录分时再拆；选择、默写、固定词形填空一空一项），再列各项目标、标准答案、可认可等价概括、部分分及不得分边界。明确扣分上限，同一错误不得重复扣分，同义不重复计分；各项在0至满分间。忠实保留涂改后有效作答，不得猜补未写或看不清内容；模板不增加题外条件，严格模式写清本题限定的术语、依据、格式或字数。教师分值、总分与步长须遵守，补充要求冲突时在warnings说明，不静默更改。';
 
-const physicsSolutionPolicy='物理解答题方程与结果赋分规则：仅用于物理计算解答题；选择、填空及不以数值求解为目标的实验、论证题按各自题意评分。教师未另行指定时，过程分主要分配给关键物理方程、必要几何关系与适用条件（等价方程组或合并关系同等覆盖），不把常规代入、移项、解方程、开方或每个中间数值机械拆成独立得分点。有数值结果的小问通常为最终结果预留1—2分（正文明确为1分或2分，不留区间），小问总分、得分步长或教师要求不允许这样分配时以这些约束为准并在warnings说明；实际阅卷按保存条款执行，不得临时重新分配分值。方程与关系正确仅代入或代数算错时，保留方程分只扣受影响的结果分，不能把整个正确方程点判零；沿用错数且后续方法有效不重复扣分。错误物理/几何关系、条件失效或量纲矛盾按实质影响处理；只写答案不补过程分，严格模式另列的细节扣分不据此免除，反馈区分“方程正确、算错/结果错”与“物理关系错”。';
+const physicsSolutionPolicy='物理解答题方程与结果赋分规则：仅用于物理计算解答题；选择、填空及非数值计算实验、论证题按题意评分。教师未另行指定时，采用“从0分起、按命中的正确采分点累加给分”逻辑：过程分分配给独立关键物理方程、必要几何或状态/对象转化关系及适用条件（等价方程组或合并列式明确体现对应关系同等得分），不把常规代入、移项、解方程、开方或每个中间数值机械拆成独立得分点；有数值结果的小问通常为最终结果预留1—2分（正文写定单一分值，不留区间），并遵守总分、步长与教师分配；实际阅卷按保存条款执行，不得临时重新分配分值。写对哪几条独立方程就累计给哪几条方程分，算出正确结果再给结果分；方程正确仅代入或代数算错时，保留已写对的方程分、不得结果分；若沿用前问错误数值继续求解，后问写对的独立物理方程与规律照常给对应过程分，但后问最终数值结果错误时不得后问结果分（避免算错答案仍拿满分），新出现的物理或运算错误按对应点不得分。错误物理/几何关系、条件失效或量纲矛盾不给对应点分；只写答案不给过程分；反馈写清“命中得分点”与“未命中/失分点”，区分“方程正确仅算错”与“物理关系错”。';
 
 const mathematicsSolutionPolicy='数学解答题关键过程赋分规则：用于数学解答题，选择、填空按独立答案项判分。在小问内依据考查目标为关键列式/建模、等价变形与核心运算、有效推理及结论分配分值，不按每一行或每次加减乘除机械拆分；证明题重点评价依据、推理链及必要分类，应用题核验建模、求解与实际意义检验。宽松计算求解题允许省略中间变形、常规运算及非必要说明，只要答案正确且实际写有相关解题过程即可给满分，不苛求过程严谨或完整（证明题及题设特别指定的步骤仍按要求处理）；正常模式下，答案正确且写有相关有效过程应给分、不因过程不完整判零，过程足以支持结论时给满分、不足按有效内容给部分分，仅检查起始方程正确不足以认定已完成后续关键运算；严格模式核验必要步骤与书写细节。只写终值仅给标准明确允许的分值；不统一规定最终结果占1—2分。三档均核验等价变形、定义域、分类与增根漏解，不从终值猜补关键计算或证明。\n数学错算与步骤依赖规则：遵守题目或教师已明确的细则，不把宽松规则允许的过程省略认定为上游错误。按学生实际解法判断步骤依赖（包括跨小问及间接依赖），不能把参考解法的依赖关系强加给正确的替代解法，保留已成立的过程分。若A是B的必要前提且A错未纠正，B即使运算形式正确或偶然得到正确数值，不得给B完整分值，默认仅可获得少量可独立核验的方法分（上限由标准明确），不能自动保留全部后续分值；若C不依赖错误A且独立成立，C完整正确时给其满分；此规则适用于任意数量步骤（不限于A、B、C三个步骤），纠正上游或从原题条件独立重建有效依据后恢复正常评价，不能因前面出现过错误就永久限分。生成时在小问内部明确各关键步骤的依赖前提、独立方法分及前提错误时的确定上限（上限必须是确定分值、遵守步长，必要时可以为0分，不另增顶层项），并核查错误是否改变定义域、关键条件、分类情况或明显降低后续难度；不因同一偏差逐行追加扣分，不能一律只扣最终结果分，也不能一次算错就把后续全部判零。反馈须写明首错、受影响环节、保留分、具体扣分和小问得分、各依赖步骤限分上限与实得分，以及哪些独立步骤未受影响。';
 
@@ -138,6 +144,15 @@ const solutionStrictnessPolicies = new Map([
   ['strict',strictSolutionPolicy]
 ]);
 
+const physicsLenientPolicy = '宽松模式下的物理解答题：以正向采分点为基础，对最终答案正确且写有相关解题过程的作答给予宽容——允许缺少部分过程性/过渡性方程、中间代入、简写或文字说明，直接给该小问满分；完全只写答案无过程不给过程分；答案错误或未得出正确结果时，按实际写对并命中的独立物理方程逐项累计给分。';
+const physicsNormalPolicy = '正常模式下的物理解答题：严格执行“从0分起按采分点命中累计给分”。逐项核对标准规定的每个独立物理方程、必要状态/对象转化关系与最终结果，命中哪项给哪项分（等价方程或合并列式明确体现对应关系即算命中）；缺少关键方程或必要转化关系时，即使最终答案正确也不给该项分。常规代数运算、代入展开及不影响含义的单位/格式简写不扣分，不得因过程略简把已写对的方程判零。';
+const physicsStrictPolicy = '严格模式下的物理解答题：先按采分点逐项核对关键物理方程、必要转化关系与最终结果命中，再额外考查原始基本方程、有量纲终值单位、必要正方向/符号约定及适用条件等书写规范细节。细节缺失按标准明确条款扣分（即使答案正确也不免除），各项细节扣分纳入已有分值与步长，不重复扣分。';
+const physicsStrictnessPolicies = new Map([
+  ['lenient', physicsLenientPolicy],
+  ['normal', physicsNormalPolicy],
+  ['strict', physicsStrictPolicy]
+]);
+
 const physicsVectorPolicy = '物理矢量与正负号判定规则：结合公式、代入、图示与上下文区分有符号分量与大小，核对同一方向约定是否自洽，不按参考公式表面加减号判错。以初速度为正时，v=v0+at取负a（如v0=20、a=-4、t=3得v=20+(-4)*3=8）与令减速度大小b=4写v=v0-bt两种自洽写法同等认可。未单列文字声明但实际代入20-4*3或图示已体现负加速度时，宽松和正常模式不扣分；严格模式仅在保存标准明确要求单列方向说明时按该细节扣分，不得否定正确关系。若符号方向矛盾或用正大小代入+at，按受影响点扣分，不能因终值碰巧正确而认可错误推导；只有终值看不到代入依据时不得反推学生使用了负加速度。刹车停止后静止的题目须核对停止时间，禁止将制动公式延伸至停车后解释为倒车。';
 
 const physicsEquivalencePolicy = [
@@ -147,7 +162,7 @@ const physicsEquivalencePolicy = [
 ].join('\n');
 
 const subjectSolutionPolicies = new Map([
-  ['physics', {grading:[physicsSolutionPolicy,physicsBrakingExample,physicsVectorPolicy,physicsEquivalencePolicy].join('\n'), carry:errorCarryPolicy}],
+  ['physics', {grading:[physicsSolutionPolicy,physicsBrakingExample,physicsVectorPolicy,physicsEquivalencePolicy].join('\n'), carry:''}],
   ['mathematics', {grading:mathematicsSolutionPolicy, carry:''}]
 ]);
 
@@ -246,14 +261,19 @@ export function solutionGradingPolicy({subject='',strictness='normal',useCustomP
   const subjectGrading = subject === 'physics' ? physicsSolutionPolicyFor(taskType) : policy?.grading;
   const strictnessPolicy = useCustomPrompt
     ? '解答题宽严与给分边界遵守教师自定义要求。'
-    : solutionStrictnessPolicies.get(strictness) || normalSolutionPolicy;
-  // Mathematics uses dependency-based limits instead of the generic carry rule.
+    : subject === 'physics'
+      ? (physicsStrictnessPolicies.get(strictness) || physicsNormalPolicy)
+      : (solutionStrictnessPolicies.get(strictness) || normalSolutionPolicy);
+  const includeSufficientEvidence = !useCustomPrompt && (
+    subject === 'physics' ? strictness === 'lenient' : ['lenient', 'normal'].includes(strictness)
+  );
+  // Mathematics and Physics define their own error-carry limits instead of the generic carry rule.
   return [
     realWorldReviewPolicy,
     solutionMethodsPolicy,
     policy?.carry ?? errorCarryPolicy,
     strictnessPolicy,
-    !useCustomPrompt && ['lenient','normal'].includes(strictness) ? sufficientEvidencePolicy : '',
+    includeSufficientEvidence ? sufficientEvidencePolicy : '',
     subjectGrading,
     useCustomPrompt ? '' : subjectReviewPolicy(subject),
     taskPolicy,
@@ -306,7 +326,7 @@ export function rubricGenerationSettings(saved={}) {
       '需要过程的解答题，只要答案正确且学生实际写出任何与本题相关、有效的过程，就必须给分；不要求过程完整。过程足以支持结论时给该小问满分，否则按已体现的有效内容给部分分，不得判零。完全只写答案、没有过程的过程题，不给过程分，仅按标准明确规定给答案分。客观题仍按答案项判定，证明、实验、论证及写作按其实际任务要求评价。'
     ]
   };
-  const baseLevelText=HUMANITIES_SUBJECTS.has(subject)?humanitiesRubricPrompts[strictness]:rubricPrompts[strictness].text;
+  const baseLevelText=HUMANITIES_SUBJECTS.has(subject)?humanitiesRubricPrompts[strictness]:subject==='physics'?physicsRubricPrompts[strictness]:rubricPrompts[strictness].text;
   const legacyScienceTemplate=HUMANITIES_SUBJECTS.has(subject)?template.replace(humanitiesRubricPrompts[strictness],rubricPrompts[strictness].text):'';
   const previousTemplates=(previousTexts[strictness]||[]).map(prev=>template.replace(baseLevelText,prev));
   const legacyCustom=saved.version!==2 && typeof saved.requirements==='string' && (saved.strictness==='custom'||(saved.requirements!==template&&!previousTemplates.includes(saved.requirements)&&(!legacyScienceTemplate||saved.requirements!==legacyScienceTemplate)));
@@ -418,6 +438,8 @@ function embeddedPolicyLineSet() {
     '编写标准时，将上述宽严口径落实为各小问可执行的细节容错范围、实际扣分条款和反馈要求，而不是只在末尾标注“宽松/严格”。',
     ...Object.values(rubricPrompts).map(p => p.text),
     ...Object.values(humanitiesRubricPrompts),
+    ...Object.values(physicsRubricPrompts),
+    ...physicsStrictnessPolicies.values(),
     ...Object.values(rubricScoringMethods).flatMap(m => [m.text, `给分方式：${m.label}。${m.text}`]),
     ...Object.entries(humanitiesScoringMethodText).flatMap(([k, t]) => [t, `给分方式：${rubricScoringMethods[k].label}。${t}`]),
     ...Object.keys(rubricSubjects).flatMap(s => [

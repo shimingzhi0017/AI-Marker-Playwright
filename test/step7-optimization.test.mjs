@@ -191,9 +191,9 @@ test('stripEmbeddedPolicyTemplates cleans legacy/conflicting policies without mu
   assert.deepEqual(rubricObj, snapshot);
   assert.match(prompt, /本次实际阅卷口径：宽松（lenient）/);
   assert.doesNotMatch(prompt, /答案要求：严格/);
-  assert.doesNotMatch(prompt, /严格模式下的解答题：/);
+  assert.doesNotMatch(prompt, /严格模式下的(?:物理)?解答题：/);
   assert.equal(prompt.split('真实作答通用边界').length - 1, 1);
-  assert.equal(prompt.split('宽松模式下的解答题：').length - 1, 1);
+  assert.equal(prompt.split('宽松模式下的物理解答题：').length - 1, 1);
   assert.match(prompt, /必须列出动能定理原始方程/);
 });
 

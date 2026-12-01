@@ -439,7 +439,7 @@ test('lintGeneratedRubric flags ambiguous clauses and mode contradictions while 
 });
 
 test('calibrated three-tier science policies enforce lenient vs normal distinction within budgets', () => {
-  for (const subject of ['mathematics', 'physics', 'chemistry', 'biology']) {
+  for (const subject of ['mathematics', 'chemistry', 'biology']) {
     const lenient = rubricPolicy({ subject, strictness: 'lenient', scoringMethod: 'points' });
     const normal = rubricPolicy({ subject, strictness: 'normal', scoringMethod: 'points' });
     assert.match(lenient, /不苛求过程严谨或完整|过程是否严谨、完整.*不重要/);
@@ -454,4 +454,38 @@ test('calibrated three-tier science policies enforce lenient vs normal distincti
       assert.ok(holistic.length < points.length, `${subject}/${tier}: holistic >= points`);
     }
   }
+});
+
+test('physics uses positive point-accumulation, tightened downstream result rules, and distinct 3-tier criteria without leaking', () => {
+  const policies = ['lenient', 'normal', 'strict'].map(strictness =>
+    solutionGradingPolicy({ subject: 'physics', strictness, scoringMethod: 'points' })
+  );
+  assert.equal(new Set(policies).size, 3);
+
+  const [lenientPrompt, normalPrompt, strictPrompt] = ['lenient', 'normal', 'strict'].map(strictness =>
+    promptFor({
+      answer: '12m/s',
+      rubric: '第（1）问：满分4分\n学科：物理。\n给分方式为按要点／步骤给分。',
+      scoring: { strictness, maxScore: 4, units: [] }
+    })
+  );
+
+  for (const prompt of [lenientPrompt, normalPrompt, strictPrompt]) {
+    assert.match(prompt, /从0分起按命中的正确采分点累加给分/);
+    assert.match(prompt, /不得后问结果分/);
+    assert.doesNotMatch(prompt, /不再重复扣分/);
+  }
+  assert.match(lenientPrompt, /缺少部分过程性\/过渡性方程/);
+  assert.match(normalPrompt, /缺少关键方程或必要转化关系时，即使最终答案正确也不给该项分/);
+  assert.doesNotMatch(normalPrompt, /宽松和正常口径的满分判断先于逐点扣分/);
+  assert.match(strictPrompt, /原始基本方程/);
+  assert.match(strictPrompt, /有量纲终值单位/);
+
+  const chemistryPrompt = promptFor({
+    answer: '2mol',
+    rubric: '第（1）问：满分4分\n学科：化学。\n给分方式为按要点／步骤给分。',
+    scoring: { strictness: 'normal', maxScore: 4, units: [] }
+  });
+  assert.doesNotMatch(chemistryPrompt, /物理解答题方程与结果赋分规则/);
+  assert.match(chemistryPrompt, /再据此令score=maxScore-points合计/);
 });

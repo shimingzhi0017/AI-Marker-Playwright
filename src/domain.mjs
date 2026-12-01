@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { isDeepStrictEqual } from 'node:util';
 import { scoringLabelKey, matchScoringItem } from '../ui/scoring-labels.js';
-import { gradingPolicyForRubric, gradingModeInstruction, activeGradingMode, stripEmbeddedPolicyTemplates } from '../ui/rubric-prompts.js';
+import { gradingPolicyForRubric, gradingModeInstruction, activeGradingMode, stripEmbeddedPolicyTemplates, rubricGradingSettings } from '../ui/rubric-prompts.js';
 import { parseModelJson } from './model-json.mjs';
 import { formatCalibrationNotesBlock, formatCalibrationExamplesBlock, MAX_CALIBRATION_NOTES_LENGTH } from './correction-feedback.mjs';
 
@@ -245,7 +245,12 @@ export function promptFor(config) {
   const unitPrompt = `\n网页评分框共${units.length}个：${JSON.stringify(units.map(u => ({ label: u.label, maxScore: u.maxScore })))}。subScores对应网页评分框而非标准内小问。${units.length === 1 ? `只有一个总分框时，subScores仅一项且label固定为${JSON.stringify(units[0].label)}、score等于总分，小问明细写scoringDetails。` : ''}`;
   const readingPrompt = `\n书写识别要求：仅扫描学生答题区全图（含横线上方、右侧、边缘、涂抹旁和箭头指向处），不扩大答题范围。先忠实转录最终保留作答（明确删去排除，归属清晰移位计入），不得根据参考答案猜补、改写文字、数字、符号或缺失步骤；看不清写[无法辨认]。判定适度宽松，不要求每个笔画都完美清晰：可辨认潦草、位置偏移与清晰涂改只记入notes；明确写错、漏步骤或未作答按标准扣分，不报识别疑点；仅当无法确认有效内容且可能改分时才标uncertain。解答题遇不同方法时，先独立核验该方法是否符合题设、学科规律与结论，等价有效解法同等给分；题目明确要求特定方法、过程或证明形式时须遵守。\n必须返回recognition:{status:"clear"|"uncertain",coverageChecked:true|false,notes:[],issues:[{location,observed,reason,affectsScore,impactReason}]}：完整检图且无改分疑点才填clear与true；affectsScore为false须说明为何不影响任何评分点；仅报告识别情况，由程序结合单双评/仲裁决定流程。`;
   const schema = scoringItemSchema(config);
-  const schemaPrompt = (schema.length ? `\n评分标准固定清单共${schema.length}项：${JSON.stringify(schema)}。scoringDetails须逐项按序返回{id,label,maxScore,studentAnswer,reason,deductions,score}，严格复制id且禁止改名、漏项或自创。` : '\nscoringDetails按当前标准独立计分项逐项返回{label,maxScore,studentAnswer,reason,deductions,score}，数量由当前评分标准决定，勿沿用他题或擅自拆并，总分为各项之和。') + '\n每项按字段顺序先写studentAnswer、reason与deductions（满分填[]；有扣分时逐笔列出{points,category,evidence}（合并多点须填合计失分），category仅取substantive[实质错误/未答]|task_requirement[违反题目或教师明确限定/默写错字]|missing_key_step[缺核心方程或关键推导]|minor_brevity[过程简略/跳步/简写]|strict_detail[未单列中间量/正方向说明/代入展开]|non_reference_method[等价但非参考解法]|non_verbatim_wording[大意对但非参考原词句式]，且须被当前口径允许），再据此令score=maxScore-points合计；必须先完成scoringDetails逐项评定，再写comment，最后求和得到score与subScores，严禁先估总分再倒推；输出前核对reason、deductions、comment、scoringDetails之和、score及subScores完全一致，存疑时亦仅给出单一当前得分。';
+  const resolvedSettings = rubricGradingSettings(config.rubric, config.rubricGeneration, config.scoring?.strictness);
+  const isPhysicsProcess = resolvedSettings.subject === 'physics' && resolvedSettings.scoringMethod !== 'answers' && resolvedSettings.scoringMethod !== 'holistic';
+  const detailRule = isPhysicsProcess
+    ? '\n每项按字段顺序先写studentAnswer与reason（物理题实行“从0分起按命中的正确采分点累加给分”：先逐条写明学生实际写对并命中的独立物理方程/必要转化关系/正确结果及其分值，累加得实得分score；宽松模式下若答案正确且写有相关过程可直接给满分；未得满分时再在deductions中逐笔列出未命中或失分项{points,category,evidence}（合并多点须填合计未得分值），使deductions的points之和=maxScore-score，满分填[]；category仅取substantive[实质错误/未答/结果错]|task_requirement[违反题目或教师明确限定]|missing_key_step[缺关键方程或必要转化关系]|minor_brevity[过程简略/跳步/简写]|strict_detail[缺原始方程/单位/方向等规范细节]|non_reference_method[等价但非参考解法]|non_verbatim_wording[非参考原词句式]，且须被当前口径允许）；必须先完成scoringDetails逐项评定，再写comment，最后求和得到score与subScores，严禁先估总分再倒推；输出前核对reason、deductions、comment、scoringDetails之和、score及subScores完全一致，存疑时亦仅给出单一当前得分。'
+    : '\n每项按字段顺序先写studentAnswer、reason与deductions（满分填[]；有扣分时逐笔列出{points,category,evidence}（合并多点须填合计失分），category仅取substantive[实质错误/未答]|task_requirement[违反题目或教师明确限定/默写错字]|missing_key_step[缺核心方程或关键推导]|minor_brevity[过程简略/跳步/简写]|strict_detail[未单列中间量/正方向说明/代入展开]|non_reference_method[等价但非参考解法]|non_verbatim_wording[大意对但非参考原词句式]，且须被当前口径允许），再据此令score=maxScore-points合计；必须先完成scoringDetails逐项评定，再写comment，最后求和得到score与subScores，严禁先估总分再倒推；输出前核对reason、deductions、comment、scoringDetails之和、score及subScores完全一致，存疑时亦仅给出单一当前得分。';
+  const schemaPrompt = (schema.length ? `\n评分标准固定清单共${schema.length}项：${JSON.stringify(schema)}。scoringDetails须逐项按序返回{id,label,maxScore,studentAnswer,reason,deductions,score}，严格复制id且禁止改名、漏项或自创。` : '\nscoringDetails按当前标准独立计分项逐项返回{label,maxScore,studentAnswer,reason,deductions,score}，数量由当前评分标准决定，勿沿用他题或擅自拆并，总分为各项之和。') + detailRule;
   return input +
     '\n===== 评分策略与步长 =====' + stepPrompt +
     '\n===== 网页评分框与勤勉度 =====' + unitPrompt + diligencePrompt +
@@ -270,7 +275,7 @@ export function validateResult(result, config) {
   if (units.length) {
     if (!Array.isArray(result.subScores) || result.subScores.length !== units.length) throw Error(`模型评分单元不完整：网页需要${units.length}项，模型返回${Array.isArray(result.subScores) ? result.subScores.length : 0}项。`);
     result.subScores.forEach((s, i) => {
-      if (s.label !== units[i].label || !Number.isFinite(s.score) || s.score < 0 || s.score > units[i].maxScore) throw Error('评分单元名称、顺序或分数无效');
+      if (!s || typeof s !== 'object' || s.label !== units[i].label || !Number.isFinite(s.score) || s.score < 0 || s.score > units[i].maxScore) throw Error('评分单元名称、顺序或分数无效');
     });
     if (Math.abs(result.subScores.reduce((s, u) => s + u.score, 0) - result.score) > 1e-8) throw Error('模型总分与单元合计不一致');
   }
@@ -310,20 +315,20 @@ export function parseResult(text, config) {
   const hasCompleteMaxima = Array.isArray(details) && details.length > 0 &&
     details.every(item => item && Number.isFinite(item.maxScore) && item.maxScore > 0 && Number.isFinite(item.score) && item.score >= 0 && item.score <= item.maxScore) &&
     Math.abs(details.reduce((sum, item) => sum + item.maxScore, 0) - maxScore(config)) < 1e-8;
-  if((schema.length || hasCompleteMaxima) && configuredUnits.length<=1 && Array.isArray(result?.scoringDetails) && result.scoringDetails.length && (result.subScores === undefined || Array.isArray(result.subScores) && result.subScores.length<=1)) {
+  if((schema.length || hasCompleteMaxima) && configuredUnits.length<=1 && Array.isArray(result?.scoringDetails) && result.scoringDetails.length && (configuredUnits.length === 0 || result.subScores === undefined || (Array.isArray(result.subScores) && result.subScores.length<=1))) {
     // Match every rubric item before using its sum as the authoritative total.
     // No per-item score is changed when correcting redundant total fields.
     applyScoringItemSchema(result,config);
     const sum=result.scoringDetails.reduce((total,item)=>total+item.score,0);
     const subScores = result.subScores || [];
     const hasMatchingUnit = configuredUnits.length===1 && subScores.length === 1 && subScores[0]?.label === configuredUnits[0].label && subScores[0]?.score === sum;
-    const hasEmptyUnit = subScores.length === 0;
+    const hasEmptyUnit = configuredUnits.length === 0 || subScores.length === 0;
     const hasRedundantUnit = schema.length && configuredUnits.length===1 && subScores.length===1 && subScores[0]?.label===configuredUnits[0].label && Number.isFinite(subScores[0]?.score) && subScores[0].score>=0 && subScores[0].score<=configuredUnits[0].maxScore;
     if(Number.isFinite(result.score) && result.score>=0 && result.score<=maxScore(config) && (hasMatchingUnit || hasEmptyUnit || hasRedundantUnit)) {
       validateScoringDetails(result.scoringDetails,sum,maxScore(config));
       const repaired = { ...result, score: sum, subScores: configuredUnits.length ? [{ label: configuredUnits[0].label, score: sum }] : [] };
       validateResult(repaired,config);
-      if (Math.abs(result.score-sum)>1e-8 || subScores.some(item=>Math.abs(item.score-sum)>1e-8)) {
+      if (Math.abs(result.score-sum)>1e-8 || (configuredUnits.length > 0 && subScores.some(item=>Math.abs(item?.score-sum)>1e-8))) {
         result.reportedScore=result.score;
         result.reportedSubScores=structuredClone(subScores);
         const field = Math.abs(result.reportedScore-sum)>1e-8 ? `模型总分字段为${result.reportedScore}` : `模型网页总分字段为${subScores[0].score}`;
@@ -351,6 +356,14 @@ export function parseResult(text, config) {
   }
   if (result?.scoringDetails !== undefined) validateScoringDetails(result.scoringDetails, result.score, maxScore(config));
   const units = config.scoring?.units || [];
+  if (units.length === 0) {
+    if (Array.isArray(result?.subScores) && result.subScores.length > 1 && !result.scoringDetails?.length) {
+      validateResult(result, { ...config, scoring: { ...config.scoring, units: [], maxScore: maxScore(config) } });
+      validateScoringDetails(result.subScores, result.score, maxScore(config));
+      result.scoringDetails = structuredClone(result.subScores);
+    }
+    result.subScores = [];
+  }
   if (units.length === 1 && Array.isArray(result?.subScores) && result.subScores.length > 1) {
     validateResult(result, { ...config, scoring: { ...config.scoring, units: [], maxScore: maxScore(config) } });
     const details = result.subScores;
@@ -365,7 +378,7 @@ export function parseResult(text, config) {
   validateResult(result, config);
   const step=config.scoring?.roundStep || 1;
   const aligned=(score,increment)=>Math.abs(score/increment-Math.round(score/increment))<1e-8;
-  if(!aligned(result.score,step) || result.scoringDetails?.some(item=>!aligned(item.score,step)) || result.subScores?.some((item,index)=>!aligned(item.score,units[index]?.roundStep||step)))throw Error(`模型得分不符合${step}分步长，请按允许的分值重新评分`);
+  if(!aligned(result.score,step) || result.scoringDetails?.some(item=>!aligned(item?.score,step)) || (units.length > 0 && result.subScores?.some((item,index)=>!aligned(item?.score,units[index]?.roundStep||step))))throw Error(`模型得分不符合${step}分步长，请按允许的分值重新评分`);
   return validateResult(result, config);
 }
 export function validateScoringDetails(details, score, maximum) {

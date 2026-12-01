@@ -355,3 +355,57 @@ test('cancellation during total verification stops grading',async t=>{
   await assert.rejects(grade(config,totalCheckSettings(),[],controller.signal),/停止核验/);
   assert.equal(calls,2);
 });
+
+test('single-box units:[] normalizes extraneous subScores and prevents dual-eval averaging crash',async t=>{
+  const noUnitConfig={...config,scoring:{maxScore:10,units:[],roundStep:1,strictness:'lenient'}};
+  const details=[
+    {label:'第（1）问',maxScore:4,score:2,deductions:[{points:2,category:'substantive',evidence:'受力符号与结果均错'}],reason:'受力符号错误扣1分，结果错扣1分'},
+    {label:'第（2）问',maxScore:6,score:4,deductions:[{points:2,category:'substantive',evidence:'减速度与结果错误'}],reason:'减速度错误扣1分，结果错扣1分'}
+  ];
+  const parsedWithExtra=parseResult(JSON.stringify({
+    score:6,
+    subScores:[{label:'总分',score:6}],
+    scoringDetails:details,
+    comment:'第（1）问得2分，第（2）问得4分，合计6分。',
+    recognition:{status:'clear',coverageChecked:true,notes:[],issues:[]}
+  }),noUnitConfig);
+  assert.equal(parsedWithExtra.score,6);
+  assert.deepEqual(parsedWithExtra.subScores,[]);
+  assert.equal(parsedWithExtra.formatWarning,undefined);
+
+  const promoted=parseResult(JSON.stringify({
+    score:6,
+    subScores:[
+      {label:'第（1）问',score:2,reason:'得2分'},
+      {label:'第（2）问',score:4,reason:'得4分'}
+    ],
+    comment:'合计6分。',
+    recognition:{status:'clear',coverageChecked:true,notes:[],issues:[]}
+  }),noUnitConfig);
+  assert.equal(promoted.score,6);
+  assert.deepEqual(promoted.subScores,[]);
+  assert.equal(promoted.scoringDetails.length,2);
+
+  t.mock.method(globalThis,'fetch',async(_url,init)=>{
+    const body=JSON.parse(init.body);
+    const payload={
+      studentAnswer:'学生解答内容超过十五个字用于正常测试检查。',
+      gradingMode:'lenient',
+      recognition:{status:'clear',coverageChecked:true,notes:[],issues:[]},
+      gradingIssues:[],
+      scoringDetails:details,
+      comment:'第（1）问得2分，第（2）问得4分，合计6分。',
+      score:6,
+      diligenceLevel:0,
+      subScores:body.model==='primary' ? [{label:'总分',score:6}] : []
+    };
+    return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify(payload)}}]}));
+  });
+  const settings=totalCheckSettings(true);
+  settings.workflows.test.dualEval.questionType='subjective';
+  settings.workflows.test.dualEval.threshold=2;
+  const result=await grade(noUnitConfig,settings,[]);
+  assert.equal(result.score,6);
+  assert.deepEqual(result.subScores,[]);
+  assert.equal(result.dualEval.result,'average');
+});

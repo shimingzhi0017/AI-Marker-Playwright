@@ -179,9 +179,18 @@ test('多公式扣分徽章保持内联换行且不截断、清理异常ANSI控�
   await page.locator('.review-audit > summary').click();
   const styles=await page.evaluate(()=>({
     badges:[...document.querySelectorAll('.deduction-badge')].map(el=>getComputedStyle(el).display),
+    points:[...document.querySelectorAll('.deduction-badge .deduction-points')].map(el=>el.textContent),
+    metas:[...document.querySelectorAll('.deduction-badge .deduction-meta')].map(el=>el.textContent),
+    evWeights:[...document.querySelectorAll('.deduction-badge .deduction-evidence')].map(el=>getComputedStyle(el).fontWeight),
     maths:[...document.querySelectorAll('.deduction-badge math')].map(el=>({overflowX:getComputedStyle(el).overflowX,text:el.textContent}))
   }));
   assert.equal(styles.badges.length,2);
+  assert.equal(styles.points.length,2);
+  assert.equal(styles.metas.length,2);
+  assert.equal(styles.evWeights.length,2);
+  for(const w of styles.evWeights){
+    assert.equal(w,'400');
+  }
   for(const display of styles.badges){
     assert.notEqual(display,'flex');
     assert.notEqual(display,'inline-flex');

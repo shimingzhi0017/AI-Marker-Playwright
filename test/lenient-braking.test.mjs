@@ -83,7 +83,7 @@ test('normal mode also re-evaluates the braking strict deduction using existing 
   const initial={...response(),gradingMode:'normal'},corrected={...response(4,'已有刹停时间和剩余制动距离，必要关系充分，正常口径得满分。'),gradingMode:'normal'};
   const {result,requests}=await mockGrade(t,[initial,corrected],{strictness:'normal'});
   assert.equal(requests.length,2);assert.equal(result.score,10);assert.equal(result.expectedGradingMode,'normal');
-  assert.match(promptText(requests[0]),/宽松和正常口径的满分判断先于逐点扣分/);
+  assert.match(promptText(requests[0]),/按采分点命中累计给分/);
   assert.equal(result.policyVerification.status,'verified');
 });
 
