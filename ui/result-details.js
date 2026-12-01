@@ -3,6 +3,53 @@ import { alignScoringItems } from './scoring-labels.js';
 import { rubricPrompts } from './rubric-prompts.js';
 const items = result => result?.scoringDetails?.length ? result.scoringDetails : result?.subScores || [];
 const value = score => Number.isFinite(score) ? `${score} 分` : '未提供';
+export function formatDurationMs(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const sec = ms / 1000;
+  if (sec < 60) return `${sec.toFixed(1)}s`;
+  const mins = Math.floor(sec / 60);
+  const remSec = (sec - mins * 60).toFixed(1);
+  return `${mins}分${remSec}秒`;
+}
+function formatModelName(entry) {
+  if (!entry?.model) return '';
+  return entry.provider ? `${entry.provider} / ${entry.model}` : entry.model;
+}
+export function formatRecordTiming(record) {
+  const recTiming = record?.timing;
+  const resTiming = record?.result?.timing || record?.originalResult?.timing;
+  const activeMs = recTiming?.activeDurationMs;
+  const totalMs = recTiming?.totalDurationMs;
+  const gradeMs = recTiming?.gradingMs ?? resTiming?.gradingDurationMs;
+  const models = Array.isArray(recTiming?.models) && recTiming.models.length
+    ? recTiming.models
+    : Array.isArray(resTiming?.models)
+      ? resTiming.models
+      : [];
+  const parts = [];
+  if (Number.isFinite(activeMs)) {
+    const stages = [];
+    if (Number.isFinite(recTiming?.imageLoadMs) && recTiming.imageLoadMs > 0) stages.push(`取图 ${formatDurationMs(recTiming.imageLoadMs)}`);
+    if (Number.isFinite(gradeMs)) stages.push(`AI评分 ${formatDurationMs(gradeMs)}`);
+    if (Number.isFinite(recTiming?.submitMs) && recTiming.submitMs > 0) stages.push(`提交 ${formatDurationMs(recTiming.submitMs)}`);
+    if (Number.isFinite(recTiming?.reviewWaitMs) && recTiming.reviewWaitMs >= 1000) stages.push(`人工/倒计时等待 ${formatDurationMs(recTiming.reviewWaitMs)}`);
+    parts.push(`整卷处理 ${formatDurationMs(activeMs)}${stages.length ? `（${stages.join(' · ')}）` : ''}`);
+    if (Number.isFinite(totalMs) && totalMs - activeMs >= 1000) {
+      parts.push(`含等待总计 ${formatDurationMs(totalMs)}`);
+    }
+  } else if (Number.isFinite(gradeMs)) {
+    parts.push(`AI评分总耗时 ${formatDurationMs(gradeMs)}`);
+  }
+  for (const m of models) {
+    if (!m || !m.model || !Number.isFinite(m.durationMs)) continue;
+    const label = formatModelName(m);
+    const attemptNote = Number.isInteger(m.attempts) && m.attempts > 1 ? `，${m.attempts}次请求` : '';
+    const statusNote = m.status === 'failed' ? '，异常' : m.status === 'cancelled' ? '，已取消' : '';
+    parts.push(`${m.role} ${label} ${formatDurationMs(m.durationMs)}${attemptNote || statusNote ? `（${(attemptNote + statusNote).replace(/^，/, '')}）` : ''}`);
+  }
+  return parts.join(' · ');
+}
 function formatUsage(usage) {
   if (!usage || typeof usage !== 'object') return '';
   const hasAny = ['inputTokens', 'outputTokens', 'totalTokens'].some(k => Number.isFinite(usage[k]) && usage[k] > 0);
@@ -96,25 +143,35 @@ function reviewCard(container,title,result,arbitration=false) {
   const card=node('div');card.className='review-score-card'+(arbitration?' review-arbitration':'');
   card.append(node('h4',title));
   const row=node('div');row.className='review-score-row';row.append(node('span',arbitration?'仲裁得分':'得分'),node('strong',result?.outputFailure?(result.outputFailure.isRequestFailure?'请求异常':'未通过校验'):value(result?.score)));card.append(row);
-  if(result?.model) {const model=node('p',result.model);model.className='review-model';card.append(model);}
+  if(result?.model) {
+    const label = formatModelName(result);
+    const dur = formatDurationMs(result.durationMs);
+    const model=node('p', dur ? `${label} · 耗时 ${dur}` : label);
+    model.className='review-model';
+    card.append(model);
+  }
   const evidence=node('details');evidence.append(node('summary','查看识别与评分依据'));
   paragraph(evidence,result?.outputFailure?.isRequestFailure?'请求异常':'输出结构异常',result?.outputFailure?.message);
   paragraph(evidence,'识别答案',result?.studentAnswer || '未提供');paragraph(evidence,'评分依据',result?.comment || '未提供');
+  paragraph(evidence,'模型耗时',formatDurationMs(result?.durationMs));
   paragraph(evidence,'模型用量',formatUsage(result?.usage));
   card.append(evidence);container.append(card);
 }
 function historyOverview(container,record) {
   const result=record.result,grid=node('div');grid.className='review-overview';
   const student=record.student || record.snapshot?.networkTopic?.student;
-  for(const [label,text,large] of [
+  const paperMs = record.timing?.activeDurationMs ?? record.timing?.totalDurationMs ?? result?.timing?.gradingDurationMs;
+  const overviewItems = [
     ['答卷编号',record.submissionCode || '尚未分配（成功提交后生成）'],
     ['学生姓名 / 编号',`${student?.name || '未保存姓名'} / ${student?.userCode || student?.userId || '未保存编号'}`],
     ['平台答卷 ID',record.snapshot?.networkTopic?.scanRecordId || record.snapshot?.paperId || '未保存'],
     ['题号 / 考试 ID',`${record.snapshot?.legacyTaskId || record.taskId || '未保存题号'} / ${record.snapshot?.pageContext?.examId || '未保存考试 ID'}`],
     ['时间',record.time?new Date(record.time).toLocaleString('zh-CN'):'未记录'],
     ['方案 / 模式',`${record.presetName || '未记录'} · ${{trial:'人工确认',normal:'5秒倒计时提交',unattended:'无人值守'}[record.mode] || '旧记录未保存模式'}`],
+    ...(Number.isFinite(paperMs) ? [['评阅耗时', formatDurationMs(paperMs)]] : []),
     ['AI评分',result.rawScore ?? record.originalResult?.score ?? result.score,true],['最终分数',result.score,true]
-  ]) {const item=node('div');item.append(node('span',label));const display=node('div',text);display.className=large?'review-score':'review-meta';item.append(display);grid.append(item);}
+  ];
+  for(const [label,text,large] of overviewItems) {const item=node('div');item.append(node('span',label));const display=node('div',text);display.className=large?'review-score':'review-meta';item.append(display);grid.append(item);}
   container.append(grid);
   const locate=node('p','如需去阅卷网站复查或改分，可复制下方学生编号和题号，在网站的“已阅／回评”列表里查找对应答卷。');container.append(locate);
   const copy=node('button','复制定位信息');copy.type='button';
@@ -167,6 +224,8 @@ function historyOverview(container,record) {
     ? `【主评（${value(dual.a.score)}）】\n${dual.a.comment}\n【复评（${value(dual.b.score)}）】\n${dual.b.comment}`
     : (result.comment || '无');
   historySection(container,'AI评语',displayComment);
+  const timingSummary = formatRecordTiming(record);
+  if (timingSummary) historySection(container,'评阅耗时',timingSummary);
   historySection(container,'模型用量',formatUsage(result.totalUsage || result.usage));
   if(record.correctionReason)historySection(container,'人工改分原因',record.correctionReason);
   const audit=node('details');audit.className='review-audit';audit.append(node('summary','展开查看每小问得分对照、字迹检查与提交回执'));
@@ -190,6 +249,8 @@ function readingDetails(container, result) {
     paragraph(container,'口径与自洽核验',pv.status==='verified'
       ? `已自动重试核验并通过（核验前得分 ${value(pv.previous.score)} → 当前 ${value(result.score)}）`
       : `自动核验未消除冲突（初评 ${value(pv.previous.score)}；${pv.message || '请人工核对'}）`);
+  } else if(result?.policyVerification?.status==='deferred-to-arbitration'){
+    paragraph(container,'口径与自洽核验',`本路单次耗时较长（${formatDurationMs(result.policyVerification.skippedSlowRetryMs)}），已跳过同模型原地二次重跑，直接交由双评比对/仲裁决断。`);
   }
   paragraph(container, '书写识别检查', result?.recognitionWarning || ((result?.recognition?.status === 'clear' || result?.recognitionWarning === '') && result.recognition?.coverageChecked ? 'AI 已看完全部答题区域，字迹清晰，没有影响打分的疑问。' : '此结果未记录完整的书写识别检查。'));
   paragraph(container, '学生实际作答', result?.studentAnswer);
@@ -198,12 +259,13 @@ function readingDetails(container, result) {
 }
 export function renderResultDetails(container, record, history = false) {
   container.replaceChildren(); const result = record.result;
-  if(record.modelRequestFailure) paragraph(container,'模型请求失败',`${record.modelRequestFailure.provider || '供应商未记录'} · ${record.modelRequestFailure.model || '模型未记录'} · ${record.modelRequestFailure.type || '请求失败'}${record.modelRequestFailure.attempts ? ` · 请求${record.modelRequestFailure.attempts}次` : ''}`);
-  if(!result) { paragraph(container,'异常说明',record.error); return; }
+  if(record.modelRequestFailure) paragraph(container,'模型请求失败',`${record.modelRequestFailure.provider || '供应商未记录'} · ${record.modelRequestFailure.model || '模型未记录'} · ${record.modelRequestFailure.type || '请求失败'}${record.modelRequestFailure.attempts ? ` · 请求${record.modelRequestFailure.attempts}次` : ''}${Number.isFinite(record.modelRequestFailure.durationMs) ? ` · 耗时 ${formatDurationMs(record.modelRequestFailure.durationMs)}` : ''}`);
+  if(!result) { paragraph(container,'评阅耗时',formatRecordTiming(record)); paragraph(container,'异常说明',record.error); return; }
   if(history) { historyOverview(container,record); return; }
   if(record.submissionCode) paragraph(container,'答卷编号',record.submissionCode);
   paragraph(container,'模型总分 → 最终分数',`${value(result.rawScore ?? record.originalResult?.score ?? result.score)} → ${value(result.score)}`);
   paragraph(container,'评分格式核对',result.formatNote);
+  paragraph(container,'评阅耗时',formatRecordTiming(record));
   paragraph(container,'模型用量',formatUsage(result.totalUsage || result.usage));
   readingDetails(container, result);
   if (result.recognitionDecision === 'arbitration') paragraph(container, '存疑处理', '按你的设置已直接采用仲裁模型的分数继续批改；字迹存疑记录已保留，方便事后抽查。');
@@ -264,11 +326,12 @@ export function renderResultDetails(container, record, history = false) {
     table.append(tbody);wrap.append(table);container.append(wrap);
   } else paragraph(container,'逐项评分','此记录未保存逐项明细；不能从总分补推各项得分。');
   if(dual) for(const [title,r] of [['主评',dual.a],['复评',dual.b],...(dual.result==='arbitration' ? [['仲裁',dual.verdict || result]] : [])]) {
-    const detail=node('details');detail.append(node('summary',`${title} · ${r?.model || '模型名未记录'} · ${value(r?.score)}`));
+    const durSuffix = Number.isFinite(r?.durationMs) ? ` · ${formatDurationMs(r.durationMs)}` : '';
+    const detail=node('details');detail.append(node('summary',`${title} · ${formatModelName(r) || '模型名未记录'} · ${value(r?.score)}${durSuffix}`));
     paragraph(detail,'识别答案',r?.studentAnswer || '未提供');
     readingDetails(detail, r);
     for(const item of items(r)) paragraph(detail,`${item.label} · ${value(item.score)}`,item.reason || item.comment);
-    paragraph(detail,'评分依据',r?.comment || '未提供');paragraph(detail,'模型用量',formatUsage(r?.usage));container.append(detail);
+    paragraph(detail,'评分依据',r?.comment || '未提供');paragraph(detail,'模型耗时',formatDurationMs(r?.durationMs));paragraph(detail,'模型用量',formatUsage(r?.usage));container.append(detail);
   }
   paragraph(container,'人工改分原因',record.correctionReason);
   if(record.originalResult) paragraph(container,'人工调整前得分',value(record.originalResult.score));

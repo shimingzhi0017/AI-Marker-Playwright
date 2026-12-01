@@ -1,13 +1,16 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { promptPartsFor, parseResult, validateResult, fieldImages, recognitionWarning } from './domain.mjs';
 import { sameScoringItems } from '../ui/scoring-labels.js';
 import { withGradingIssueWarnings } from './grading-issues.mjs';
 import { auditGradingResult, policyRetryPrompt } from './grading-policy-audit.mjs';
 import { activeGradingMode } from '../ui/rubric-prompts.js';
 import { parseModelJson } from './model-json.mjs';
-import { requestModel, DEFAULT_REQUEST_TIMEOUT_MS } from './model-client.mjs';
-export { endpoint, modelListEndpoint, listModels, extractResponse, extractUsage, requestModel, resetModelCapabilityCache, parseRetryAfterMs, extractHttpErrorSummary } from './model-client.mjs';
+import { endpoint, isLoopbackEndpoint, requestModel, DEFAULT_REQUEST_TIMEOUT_MS } from './model-client.mjs';
+export { endpoint, modelListEndpoint, listModels, extractResponse, extractUsage, requestModel, resetModelCapabilityCache, parseRetryAfterMs, extractHttpErrorSummary, isLoopbackEndpoint, DEFAULT_RATE_LIMIT_BACKOFF_MS, DEFAULT_SERVER_ERROR_BACKOFF_MS, THINKING_BUDGET_BY_EFFORT } from './model-client.mjs';
 
 export const DEFAULT_GRADING_TIMEOUT_MS = 600000;
+export const DEFAULT_SAME_PROVIDER_STAGGER_MS = 1500;
+export const DEFAULT_SLOW_DUAL_POLICY_RETRY_THRESHOLD_MS = 40000;
 // Deterministic sampling keeps repeated grading of the same answer stable and
 // reduces needless dual-review disagreements. Endpoints that reject custom
 // temperature (e.g. reasoning models) are downgraded automatically.
@@ -57,7 +60,7 @@ function isFatalConfigOrAuthError(error) {
 function isRecoverableReviewerError(error) {
   if (isFatalConfigOrAuthError(error)) return false;
   if (error?.modelRequestFailure) return true;
-  return /请求超时|HTTP (?:400|408|422|429|5\d\d)\b|网络连接|网络请求失败|接口暂时不可达|空正文|截断|未正常结束|未完整结束|无效JSON|不是完整合法的JSON|多次重试后仍未获得有效响应|预算用尽/u.test(String(error?.message || ''));
+  return /请求超时|HTTP (?:400|408|422|429|5\d\d)\b|网络连接|网络请求失败|接口暂时不可达|空正文|截断|未正常结束|未完整结束|无效JSON|不是完整合法的JSON|多次重试后仍未获得有效响应|预算用尽|upstream|http\/2|stream\s*(?:failed|error|closed|reset)|bad\s*gateway|overloaded|service\s*(?:temporarily\s*)?unavailable|模型服务返回错误/iu.test(String(error?.message || ''));
 }
 
 function isRepairedTotalWarning(warning) {
@@ -99,31 +102,97 @@ export async function grade(config, settings, images, signal, onProgress) {
   try {return withGradingIssueWarnings(await gradeInternal(config,settings,images,combined,onProgress,controller));}
   finally {clearTimeout(timer);}
 }
+function sameDualReviewProvider(settings, primaryEntry, secondaryEntry) {
+  if (!primaryEntry?.provider || !secondaryEntry?.provider) return false;
+  if (primaryEntry.provider === secondaryEntry.provider) return true;
+  const a = settings.providers?.[primaryEntry.provider];
+  const b = settings.providers?.[secondaryEntry.provider];
+  if (!a?.endpoint || !b?.endpoint) return false;
+  const keyA = a.apiKey || process.env[a.apiKeyEnv || ''] || '';
+  const keyB = b.apiKey || process.env[b.apiKeyEnv || ''] || '';
+  try {
+    return endpoint(a) === endpoint(b) && keyA === keyB;
+  } catch {
+    return false;
+  }
+}
+
 async function gradeInternal(config, settings, images, signal, onProgress, controller) {
   const workflow = settings.workflows[config.workflowId];
   if (!workflow?.model) throw Error('工作流主模型未配置');
   const budget = { remaining: settings.requestBudget || 6 };
   const allUsages = [];
-  const call = async (entry, prompt, role='主评', verifyTotal=false) => {
+  const gradeStartedAt = Date.now();
+  const roleTimings = [];
+  const call = async (entry, prompt, role='主评', verifyTotal=false, initialDelayMs=0) => {
     const provider = settings.providers[entry?.provider];
     if (!provider || !entry.model) throw Error('工作流模型或供应商无效');
     let text;
-    const progress=event=>onProgress?.({...event,role,provider:entry.provider,model:entry.model,time:new Date().toISOString()});
+    const roleEnteredAt = Date.now();
+    let requestStartedAt = roleEnteredAt;
+    let httpAttempts = 0;
+    const startedIso = new Date(roleEnteredAt).toISOString();
+    const progress = event => {
+      if (event?.model && Number.isInteger(event?.attempt)) httpAttempts++;
+      onProgress?.({ startedAt: startedIso, ...event, role, provider: entry.provider, model: entry.model, time: new Date().toISOString() });
+    };
     let activePrompt=prompt;
     let totalAnomaly, policyAnomaly, errorRetried = false;
     const roleUsages = [];
-    const withUsage = res => roleUsages.length ? { ...res, usage: mergeUsage(roleUsages) } : res;
-    const retainAnomaly = error => policyAnomaly
-      ? withUsage({...policyAnomaly,policyVerification:{status:'unresolved',message:error.message}})
-      : withUsage({ ...totalAnomaly, totalVerification: { status: 'unresolved', message: error.message } });
+    const recordRoleTiming = (status, extra = {}) => {
+      const finishedAt = Date.now();
+      const durationMs = Math.max(0, finishedAt - requestStartedAt);
+      const wallMs = Math.max(0, finishedAt - roleEnteredAt);
+      const staggerActualMs = Math.max(0, requestStartedAt - roleEnteredAt);
+      const item = {
+        role,
+        provider: entry.provider,
+        model: entry.model,
+        status,
+        durationMs,
+        ...(initialDelayMs > 0 && staggerActualMs > 0 ? { staggerMs: staggerActualMs, wallMs } : {}),
+        attempts: Math.max(1, httpAttempts),
+        startedAt: new Date(requestStartedAt).toISOString(),
+        completedAt: new Date(finishedAt).toISOString(),
+        ...extra
+      };
+      roleTimings.push(item);
+      return item;
+    };
+    const withMeta = (res, timingItem) => ({
+      ...res,
+      provider: entry.provider,
+      durationMs: timingItem.durationMs,
+      ...(roleUsages.length ? { usage: mergeUsage(roleUsages) } : {})
+    });
+    const retainAnomaly = (error, timingItem) => policyAnomaly
+      ? withMeta({...policyAnomaly,policyVerification:{status:'unresolved',message:error.message}}, timingItem)
+      : withMeta({ ...totalAnomaly, totalVerification: { status: 'unresolved', message: error.message } }, timingItem);
     for (let responseAttempt = 0; responseAttempt < 3; responseAttempt++) {
-      progress({status:responseAttempt ? 'retrying' : 'requesting', attempt:responseAttempt + 1});
+      onProgress?.({ startedAt: startedIso, status: responseAttempt ? 'retrying' : 'requesting', attempt: responseAttempt + 1, role, provider: entry.provider, model: entry.model, time: new Date().toISOString() });
+      if (responseAttempt === 0 && initialDelayMs > 0) {
+        try {
+          await delay(initialDelayMs, undefined, { signal });
+          requestStartedAt = Date.now();
+        } catch (cause) {
+          const status = signal?.aborted ? 'cancelled' : 'failed';
+          const msg = signal?.reason?.message || cause?.message || '请求已取消';
+          const t = recordRoleTiming(status, { error: msg });
+          progress({ status, message: msg, durationMs: t.durationMs });
+          signal?.throwIfAborted();
+          throw cause;
+        }
+      } else if (responseAttempt === 0) {
+        requestStartedAt = Date.now();
+      }
       try {
         text = await requestModel({ ...provider, jsonMode: provider.jsonMode !== false, timeoutMs: provider.timeoutMs || DEFAULT_REQUEST_TIMEOUT_MS, reasoningEffort: entry.reasoningEffort, temperature: workflow.temperature === undefined ? DEFAULT_GRADING_TEMPERATURE : workflow.temperature, maxOutputTokens: workflow.outputLimitEnabled === false ? undefined : workflow.maxOutputTokens || provider.maxOutputTokens }, entry.model, activePrompt, [...fieldImages(config), ...images], signal, {get remaining(){return budget.remaining;},set remaining(value){budget.remaining=value;},onProgress:progress,onUsage:u=>{roleUsages.push(u);allUsages.push(u);}});
       } catch (error) {
         if ((totalAnomaly || policyAnomaly) && !signal?.aborted) {
-          progress({status:'completed',score:(policyAnomaly||totalAnomaly).score,message:'评分核验未完成，保留异常供人工确认'});
-          return retainAnomaly(error);
+          const keptScore = (policyAnomaly || totalAnomaly).score;
+          const t = recordRoleTiming('completed', { score: keptScore });
+          progress({status:'completed',score:keptScore,durationMs:t.durationMs,message:'评分核验未完成，保留异常供人工确认'});
+          return retainAnomaly(error, t);
         }
         if (!signal?.aborted && !errorRetried && responseAttempt < 2 && budget.remaining > 0 && retryableModelError(error)) {
           errorRetried = true;
@@ -131,14 +200,17 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
           progress({status:'retrying',message:'模型响应异常，正在进行一次有限重试',attempt:responseAttempt+2});
           continue;
         }
-        progress({status:signal?.aborted?'cancelled':'failed',message:error.message});
-        if (!signal?.aborted) { error.modelRequestFailure ||= { model: entry.model, type: error.message }; error.modelRequestFailure.provider = entry.provider; }
+        const status = signal?.aborted ? 'cancelled' : 'failed';
+        const t = recordRoleTiming(status, { error: error.message });
+        error.roleTiming = t;
+        progress({status,message:error.message,durationMs:t.durationMs});
+        if (!signal?.aborted) { error.modelRequestFailure ||= { model: entry.model, type: error.message }; error.modelRequestFailure.provider = entry.provider; error.modelRequestFailure.durationMs = t.durationMs; }
         throw error;
       }
       try {
         signal?.throwIfAborted();
         const parsed = parseResult(text, config);
-        const result = { ...parsed, policyWarning:undefined, policyAudit:undefined, policyVerification:undefined, expectedGradingMode:activeGradingMode(config), recognitionWarning: recognitionWarning(parsed), model: entry.model, rawResponse: text };
+        const result = { ...parsed, policyWarning:undefined, policyAudit:undefined, policyVerification:undefined, expectedGradingMode:activeGradingMode(config), recognitionWarning: recognitionWarning(parsed), provider: entry.provider, model: entry.model, rawResponse: text };
         const audit=auditGradingResult(config,result);
         const policyIssues=audit.issues;
         if(policyIssues.length){
@@ -148,11 +220,20 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
           result.policyAudit={policyIssues:audit.policyIssues,consistencyIssues:audit.consistencyIssues,issues:audit.issues};
           result.policyWarning=`${conflictTitle}：${policyIssues.join(' ')}请人工核对。`;
           result.formatWarning=[result.formatWarning,result.policyWarning].filter(Boolean).join('\n');
-          if(!policyAnomaly && responseAttempt < 2 && budget.remaining>0 && !signal?.aborted){
+          const slowDualThresholdMs = Number.isFinite(settings.slowDualPolicyRetryThresholdMs)
+            ? Math.max(0, settings.slowDualPolicyRetryThresholdMs)
+            : DEFAULT_SLOW_DUAL_POLICY_RETRY_THRESHOLD_MS;
+          const attemptElapsedMs = Math.max(0, Date.now() - requestStartedAt);
+          const hasDualArbitrator = Boolean(workflow.dualEval?.enabled && workflow.dualEval?.arbitration?.provider && workflow.dualEval?.arbitration?.model);
+          const skipSlowDualPolicyRetry = hasDualArbitrator && role !== '仲裁' && attemptElapsedMs >= slowDualThresholdMs;
+          if(!policyAnomaly && !skipSlowDualPolicyRetry && responseAttempt < 2 && budget.remaining>0 && !signal?.aborted){
             policyAnomaly={...result,hadPolicyConflict:audit.policyIssues.length>0};
             activePrompt=policyRetryPrompt(prompt,config,result,policyIssues);
             progress({status:'retrying',message:audit.policyIssues.length?'评分口径与扣分依据冲突，正在按当前口径重新核验':'评分评语与分值存在矛盾，正在核对原答卷重新核验',attempt:responseAttempt+2});
             continue;
+          }
+          if (skipSlowDualPolicyRetry && !policyAnomaly) {
+            result.policyVerification = { status: 'deferred-to-arbitration', skippedSlowRetryMs: attemptElapsedMs };
           }
         }
         if(policyAnomaly){
@@ -173,13 +254,16 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
           result.totalVerification = { status: parsed.formatWarning ? 'unresolved' : 'verified', previous: totalAnomaly };
           if (!parsed.formatWarning) result.formatNote = '总分与分项冲突已结合原答卷、评分标准和评语重新核验；采用核验结果。';
         }
-        progress({status:'completed',score:parsed.score});
-        return withUsage(result);
+        const t = recordRoleTiming('completed', { score: parsed.score });
+        progress({status:'completed',score:parsed.score,durationMs:t.durationMs});
+        return withMeta(result, t);
       } catch (error) {
         error.modelResponse = { model: entry.model, rawResponse: text };
         if ((totalAnomaly || policyAnomaly) && !signal?.aborted) {
-          progress({status:'completed',score:(policyAnomaly||totalAnomaly).score,message:'评分核验未通过，保留异常供人工确认'});
-          return { ...retainAnomaly(error), [policyAnomaly?'policyVerification':'totalVerification']: { status: 'unresolved', message: error.message, rejectedResponse: text } };
+          const keptScore = (policyAnomaly || totalAnomaly).score;
+          const t = recordRoleTiming('completed', { score: keptScore });
+          progress({status:'completed',score:keptScore,durationMs:t.durationMs,message:'评分核验未通过，保留异常供人工确认'});
+          return { ...retainAnomaly(error, t), [policyAnomaly?'policyVerification':'totalVerification']: { status: 'unresolved', message: error.message, rejectedResponse: text } };
         }
         if (!signal?.aborted && !errorRetried && responseAttempt < 2 && budget.remaining > 0 && retryableModelError(error)) {
           errorRetried = true;
@@ -187,13 +271,15 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
           progress({status:'retrying',message:'模型输出无法校验，正在进行一次有限重试',attempt:responseAttempt+2});
           continue;
         }
-        progress({status:'failed',message:error.message});
+        const t = recordRoleTiming('failed', { error: error.message });
+        error.roleTiming = t;
+        progress({status:'failed',message:error.message,durationMs:t.durationMs});
         throw error;
       }
     }
   };
-  const review = async (entry, prompt, role, verifyTotal=false) => {
-    try { return await call(entry,prompt,role,verifyTotal); }
+  const review = async (entry, prompt, role, verifyTotal=false, initialDelayMs=0) => {
+    try { return await call(entry,prompt,role,verifyTotal,initialDelayMs); }
     catch(error) {
       const arbitration=workflow.dualEval?.arbitration;
       const canFallbackSchema = error.code === 'MODEL_SCORING_SCHEMA' && budget.remaining > 0;
@@ -201,7 +287,9 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
       if (signal?.aborted || !arbitration?.provider || !arbitration.model || (!canFallbackSchema && !canFallbackRequest)) throw error;
       // Invalid output or transient request failure is audit evidence, never a score or a zero-mark answer.
       return {
+        provider: entry.provider,
         model: entry.model,
+        ...(Number.isFinite(error.roleTiming?.durationMs) ? { durationMs: error.roleTiming.durationMs } : {}),
         rawResponse: error.modelResponse?.rawResponse,
         ...(error.code !== 'MODEL_SCORING_SCHEMA' ? { requestFailure: error } : {}),
         outputFailure: {
@@ -213,8 +301,15 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
     }
   };
   const finish = result => {
+    const completedAt = Date.now();
     const totalUsage = mergeUsage(allUsages);
-    return totalUsage ? { ...result, totalUsage } : result;
+    const timing = {
+      gradingDurationMs: Math.max(0, completedAt - gradeStartedAt),
+      startedAt: new Date(gradeStartedAt).toISOString(),
+      completedAt: new Date(completedAt).toISOString(),
+      models: roleTimings
+    };
+    return { ...result, ...(totalUsage ? { totalUsage } : {}), timing };
   };
   const prompt = promptPartsFor(config);
   const useArbitration = workflow.recognitionPolicy === 'arbitration';
@@ -240,8 +335,14 @@ async function gradeInternal(config, settings, images, signal, onProgress, contr
   const objective = dual.questionType !== 'subjective';
   const needsDetails = objective && (config.scoring?.units?.length || 0) <= 1;
   const dualPrompt = (config.scoring?.units?.length || 0) <= 1 ? appendPrompt(prompt, '双阅额外要求：必须返回scoringDetails数组，按评分标准中的每个小问或独立评分点逐项列出{label,maxScore,studentAnswer,reason,score}（先写依据再给分）；reason说明对应评分规则、作答是否符合及给分或扣分原因，不得只有“正确/错误”，包括零分项，不得合并为整题总分。若提示包含固定评分项清单，id、label、maxScore及顺序必须严格按该清单返回；否则label使用评分标准原文中的编号和名称，顺序与标准一致。scoringDetails各项之和必须等于score。subScores仍只对应网页总分框。', 'system') : prompt;
+  const secondaryProvider = settings.providers?.[dual.secondary?.provider];
+  const secondaryStaggerMs = sameDualReviewProvider(settings, workflow.model, dual.secondary)
+    ? (Number.isFinite(secondaryProvider?.staggerMs)
+      ? Math.max(0, secondaryProvider.staggerMs)
+      : (isLoopbackEndpoint(secondaryProvider?.endpoint) ? 0 : DEFAULT_SAME_PROVIDER_STAGGER_MS))
+    : 0;
   let a,b;
-  try {[a,b]=await Promise.all([review(workflow.model, dualPrompt,'主评'), review(dual.secondary, dualPrompt,'复评')]);}
+  try {[a,b]=await Promise.all([review(workflow.model, dualPrompt,'主评'), review(dual.secondary, dualPrompt,'复评', false, secondaryStaggerMs)]);}
   catch(error){controller.abort(error);throw error;}
   const items = result => result.scoringDetails?.length ? result.scoringDetails : needsDetails ? [] : result.subScores || [];
   const match = sameScoringItems;

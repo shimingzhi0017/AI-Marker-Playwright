@@ -168,6 +168,7 @@ test('stripEmbeddedPolicyTemplates cleans legacy/conflicting policies without mu
     '学科：物理；答案要求：严格。',
     realWorldReviewPolicy,
     subjectReviewPolicy('physics'),
+    '物理解答题方程与结果赋分规则：旧版正文，沿用错数且后续方法有效不重复扣分。',
     rubricPrompts.strict.text,
     '第（1）问：满分5分',
     '必须列出动能定理原始方程，禁止直接用推论。'
@@ -177,6 +178,7 @@ test('stripEmbeddedPolicyTemplates cleans legacy/conflicting policies without mu
   assert.doesNotMatch(cleaned, /答案要求：严格/);
   assert.doesNotMatch(cleaned, /真实作答通用边界/);
   assert.doesNotMatch(cleaned, /刹车区间的充分证据示例/);
+  assert.doesNotMatch(cleaned, /沿用错数且后续方法有效不重复扣分/);
   assert.match(cleaned, /学科：物理/);
   assert.match(cleaned, /必须列出动能定理原始方程/);
 
@@ -192,7 +194,9 @@ test('stripEmbeddedPolicyTemplates cleans legacy/conflicting policies without mu
   assert.match(prompt, /本次实际阅卷口径：宽松（lenient）/);
   assert.doesNotMatch(prompt, /答案要求：严格/);
   assert.doesNotMatch(prompt, /严格模式下的(?:物理)?解答题：/);
+  assert.doesNotMatch(prompt, /沿用错数且后续方法有效不重复扣分/);
   assert.equal(prompt.split('真实作答通用边界').length - 1, 1);
+  assert.equal(prompt.split('物理解答题方程与结果赋分规则：').length - 1, 1);
   assert.equal(prompt.split('宽松模式下的物理解答题：').length - 1, 1);
   assert.match(prompt, /必须列出动能定理原始方程/);
 });

@@ -147,3 +147,34 @@ test('autosave writes to the selected child task without changing the default ta
   assert.equal(text(child.presets[child.active].rubric),'仅保存当前子任务');
   assert.deepEqual(settings(),original);
 });
+
+test('turning off dualEval while mode is unattended cleanly saves single-eval and switches mode to normal',async t=>{
+  const {root,page,settings}=await fixture(t);
+  const cfg=settings();
+  cfg.mode='unattended';
+  cfg.presets['我的方案']={...cfg.presets['我的方案'],answer:'参考答案',rubric:'评分标准',scoring:{maxScore:5,units:[]}};
+  cfg.providers['测试接口']={protocol:'chat',endpoint:'http://127.0.0.1:9/v1',apiKey:'k',models:['m1']};
+  cfg.workflows['我的工作流'].model={provider:'测试接口',model:'m1'};
+  cfg.workflows['我的工作流'].dualEval={enabled:true,questionType:'subjective',threshold:2,secondary:{provider:'测试接口',model:'m1'},arbitration:{provider:'测试接口',model:'m1'}};
+  fs.writeFileSync(path.join(root,'shared-providers.json'),JSON.stringify(cfg.providers,null,2));
+  fs.writeFileSync(path.join(root,'config.json'),JSON.stringify(cfg,null,2));
+  await page.reload();
+  await page.locator('.task-tabs [data-tab="workflows"]').click();
+  await shown(page,'workflows');
+  assert.equal(await page.locator('#dual').isChecked(),true);
+  await page.locator('#dual').uncheck();
+  await page.locator('#nextStartGrading').click();
+  await shown(page,'grading');
+
+  const updated=settings();
+  assert.equal(updated.workflows['我的工作流'].dualEval.enabled,false);
+  assert.equal(updated.mode,'normal');
+  assert.match(await page.locator('#launchChecklist [data-check="scoring"] .check-state').innerText(),/已完成（单评）/);
+  assert.equal(await page.locator('#launchChecklist [data-check="mode"] .check-state').innerText(),'倒计时提交');
+
+  // Manually clicking unattended while single-eval highlights mode conflict instead of blaming scoring settings
+  await page.locator('input[name="runMode"][value="unattended"]').click();
+  assert.match(await page.locator('#launchChecklist [data-check="scoring"] .check-state').innerText(),/已完成（单评）/);
+  assert.match(await page.locator('#launchChecklist [data-check="mode"] .check-state').innerText(),/单评请改选倒计时/);
+  assert.match(await page.locator('#launchStatus').innerText(),/单模型评阅不支持“无人值守”/);
+});

@@ -2,7 +2,7 @@ import {renderFeedback,renderInlineFeedback} from './feedback.js';
 import {providerTemplates} from './provider-templates.js';
 import {buildAdaptationUI,createAdaptationUI} from './adaptation-ui.js';
 import {createHistoryUI} from './history.js';
-import {renderResultDetails} from './result-details.js';
+import {renderResultDetails,formatDurationMs} from './result-details.js';
 import {buildLayout,createEnhancements} from './enhancements.js';
 import {activeGradingMode,rubricPrompts,resolvePresetStrictness} from './rubric-prompts.js';
 buildLayout();buildAdaptationUI();
@@ -36,7 +36,8 @@ function markDirty(section) {
   setSaveStatus(section, '有未保存修改，点击下一步将自动保存');
   if (section === 'grading') updateRuntimeControls();
 }
-document.querySelectorAll('#presets,#models,#workflows,#providerDialog,.runtime-settings').forEach(section=>section.addEventListener('input',e=>{if(!['presetSelect','providerSelect','workflowSelect','importFile','gradingStrictness'].includes(e.target.id))markDirty(section.id==='providerDialog'?'models':section.id||'grading');}));
+const handleDirtyInput=section=>e=>{if(!['presetSelect','providerSelect','workflowSelect','importFile','gradingStrictness'].includes(e.target.id))markDirty(section.id==='providerDialog'?'models':section.id||'grading');};
+document.querySelectorAll('#presets,#models,#workflows,#providerDialog,.runtime-settings').forEach(section=>{section.addEventListener('input',handleDirtyInput(section));section.addEventListener('change',handleDirtyInput(section));});
 window.addEventListener('beforeunload',e=>{if(dirty.size){e.preventDefault();e.returnValue='';}});
 const scoped = (url, id = workspace) => id === 'default' ? url : url + (url.includes('?') ? '&' : '?') + 'workspace=' + encodeURIComponent(id);
 const labels = { grading: '开始阅卷', presets: '阅卷方案', models: '模型接口', workflows: '评分设置', history: '历史记录' };
@@ -161,7 +162,15 @@ function renderModelRoleProgress(record) {
   const progress = record?.modelProgress && typeof record.modelProgress === 'object' ? record.modelProgress : null;
   const entries = progress ? Object.entries(progress) : [];
   const statusLabels = { requesting: '评分中…', retrying: '校验重试中…', completed: '已完成', failed: '异常', cancelled: '已取消' };
-  const key = entries.map(([role, p]) => `${role}:${p?.status}:${p?.attempt}:${p?.score ?? ''}:${p?.message || ''}`).join('|');
+  const now = Date.now();
+  const isGradingLive = Boolean(record && record.state === 'grading' && !record.result);
+  const computed = entries.map(([role, p]) => {
+    const liveSec = isGradingLive && !Number.isFinite(p?.durationMs) && p?.startedAt
+      ? Math.max(0, Math.floor((now - new Date(p.startedAt).getTime()) / 1000))
+      : null;
+    return [role, p, liveSec];
+  });
+  const key = computed.map(([role, p, liveSec]) => `${role}:${p?.status}:${p?.attempt}:${p?.score ?? ''}:${p?.provider || ''}:${p?.model || ''}:${p?.durationMs ?? ''}:${liveSec ?? ''}:${p?.message || ''}`).join('|');
   for (const id of ['gradingLiveProgress', 'modelRoleProgress']) {
     const el = $(id);
     if (!el) continue;
@@ -169,14 +178,18 @@ function renderModelRoleProgress(record) {
     if (!show) { el.hidden = true; el.replaceChildren(); continue; }
     if (el.dataset.renderedKey === key && !el.hidden) continue;
     el.dataset.renderedKey = key;
-    el.replaceChildren(...entries.map(([role, p]) => {
+    el.replaceChildren(...computed.map(([role, p, liveSec]) => {
       const chip = document.createElement('span');
       chip.className = 'role-progress-chip';
       chip.dataset.status = p?.status || 'requesting';
       const scorePart = p?.status === 'completed' && Number.isFinite(p?.score) ? ` ${p.score}分` : '';
       const attemptPart = p?.attempt > 1 ? `(第${p.attempt}次)` : '';
+      const modelPart = p?.model ? ` · ${p.provider ? `${p.provider}/` : ''}${p.model}` : '';
+      const timePart = Number.isFinite(p?.durationMs)
+        ? ` · ${formatDurationMs(p.durationMs)}`
+        : (liveSec !== null ? ` · ${liveSec}s` : '');
       const msgPart = p?.message ? ` · ${p.message}` : '';
-      chip.textContent = `${role}：${statusLabels[p?.status] || p?.status || '处理中'}${attemptPart}${scorePart}${msgPart}`;
+      chip.textContent = `${role}：${statusLabels[p?.status] || p?.status || '处理中'}${attemptPart}${scorePart}${modelPart}${timePart}${msgPart}`;
       return chip;
     }));
     el.hidden = false;
@@ -191,8 +204,9 @@ function renderState() {
   const completed=state.phase==='阅卷完成';
   const pageReady=!!(state.browserOpen&&state.snapshot&&!diagnosisError&&!completed&&state.snapshot.images.length&&state.snapshot.units.length&&($('mode').value==='trial'||state.snapshot.strongIdentity));
   const modelReady=entry=>{const provider=config.providers[entry?.provider];return !!(entry?.model&&provider?.endpoint&&(provider.apiKey||provider.apiKeyEnv));};
-  const unattendedReady=$('mode').value!=='unattended' || (w?.dualEval?.enabled && modelReady(w?.dualEval?.secondary) && modelReady(w?.dualEval?.arbitration));
-  const ready=[['阅卷方案',!!(textField(p?.answer).trim()&&textField(p?.rubric).trim()&&(p?.scoring?.units?.length?p.scoring.units.every(u=>u.maxScore>0):p?.scoring?.maxScore>0)),'presets'],['评分设置',modelReady(w?.model)&&(!w.dualEval?.enabled || [w.dualEval.secondary,w.dualEval.arbitration].every(modelReady))&&unattendedReady,'workflows']];
+  const scoringReady=!!(modelReady(w?.model)&&(!w?.dualEval?.enabled || [w.dualEval.secondary,w.dualEval.arbitration].every(modelReady)));
+  const unattendedReady=$('mode').value!=='unattended' || !!(w?.dualEval?.enabled && modelReady(w?.dualEval?.secondary) && modelReady(w?.dualEval?.arbitration));
+  const ready=[['阅卷方案',!!(textField(p?.answer).trim()&&textField(p?.rubric).trim()&&(p?.scoring?.units?.length?p.scoring.units.every(u=>u.maxScore>0):p?.scoring?.maxScore>0)),'presets'],['评分设置',scoringReady,'workflows']];
   const readinessKey = ready.map(([name,ok]) => `${name}:${ok ? 1 : 0}`).join('|');
   if (readinessKey !== lastReadinessKey) {
     lastReadinessKey = readinessKey;
@@ -208,10 +222,18 @@ function renderState() {
   $('checkError').hidden=!diagnosisError;$('checkError').textContent=diagnosisError;
   $('diagnosis').hidden=!!diagnosisError;
   $('diagnosis').textContent=completed?'切换题目后，请再点一次“检查页面”。':snapshot?(snapshot.strongIdentity?'答卷图片、打分框和答卷编号都已识别成功，可以开始阅卷。':$('mode').value==='trial'?'暂未识别答卷编号：可先用“人工确认”模式只把分数填入网页，再在网页上手动提交。':'自动提交需要先识别答卷编号，请展开上方“规则与调试设置”完成配置。'):state.browserOpen?'进到批改页面后，点下方“检查页面”。':'先打开阅卷浏览器登录，再检查答卷和打分框。';
-  $('launchStatus').textContent=state.review?(state.countdown===null?'AI 已打分，正在等你确认。请在下方核对分数和评语。':`AI 已打分，${state.countdown} 秒后自动提交，点“暂停”可拦停。`):state.running?'正在自动批改中，随时可点暂停。':state.phase==='阅卷完成'?'这道题已经全部批改完了。':!ready.every(([,ok])=>ok)?`请先完成${ready.filter(([,ok])=>!ok).map(([name])=>name).join('、')}。`:!state.browserOpen?'下一步：点上方“打开阅卷浏览器”并登录。':!pageReady?'下一步：进入题目批改页，点“检查页面”。':'一切就绪，可以点击“开始阅卷”。';
-  $('start').disabled=state.running || state.starting || checkingPage || !pageReady || !ready.every(([,ok])=>ok); $('pause').disabled=!(state.running || state.starting); $('diagnose').disabled=state.running || state.starting || checkingPage || !state.browserOpen; $('open').disabled=state.running || state.starting;
+  $('launchStatus').textContent=state.review?(state.countdown===null?'AI 已打分，正在等你确认。请在下方核对分数和评语。':`AI 已打分，${state.countdown} 秒后自动提交，点“暂停”可拦停。`):state.running?'正在自动批改中，随时可点暂停。':state.phase==='阅卷完成'?'这道题已经全部批改完了。':!ready.every(([,ok])=>ok)?`请先完成${ready.filter(([,ok])=>!ok).map(([name])=>name).join('、')}。`:!unattendedReady?'单模型评阅不支持“无人值守”，请在右侧提交方式改选“倒计时提交”或“人工确认”（或开启双模型复评）。':!state.browserOpen?'下一步：点上方“打开阅卷浏览器”并登录。':!pageReady?'下一步：进入题目批改页，点“检查页面”。':'一切就绪，可以点击“开始阅卷”。';
+  $('start').disabled=state.running || state.starting || checkingPage || !pageReady || !ready.every(([,ok])=>ok) || !unattendedReady; $('pause').disabled=!(state.running || state.starting); $('diagnose').disabled=state.running || state.starting || checkingPage || !state.browserOpen; $('open').disabled=state.running || state.starting;
   $('diagnose').textContent=checkingPage?'检查中…':'检查页面';updateRuntimeControls();
-  for(const id of ['saveMode','savePreset','nextScoringSettings','nextStartGrading','saveProvider','saveWorkflow','savePlatform','fetchModels','addPreset','addProvider','addProviderTemplate','addWorkflow','bind','deletePreset','deleteProvider','deleteWorkflow','copyPreset','detectUnits','clearBlank','addModelId']) $(id).disabled=state.running||state.starting||!!savingContinuation&&continuationControls.has(id);
+  const lockedByRun=!!(state.running||state.starting);
+  for(const id of ['saveMode','savePreset','nextScoringSettings','nextStartGrading','saveProvider','saveWorkflow','savePlatform','fetchModels','addPreset','addProvider','addProviderTemplate','addWorkflow','bind','deletePreset','deleteProvider','deleteWorkflow','copyPreset','detectUnits','clearBlank','addModelId','dual']) if($(id)){$(id).disabled=lockedByRun||!!savingContinuation&&continuationControls.has(id);if(lockedByRun)$(id).title='请先暂停当前阅卷任务后再修改保存';else $(id).removeAttribute('title');}
+  for(const section of ['presets','workflows']){
+    const statusEl=$(saveSections[section]?.statusId);
+    if(!statusEl||savingContinuation)continue;
+    const lockMsg='当前任务正在阅卷或等待确认评分，请先回“开始阅卷”页点“暂停阅卷”后再修改并保存设置';
+    if(lockedByRun)statusEl.textContent=lockMsg;
+    else if(statusEl.textContent===lockMsg)statusEl.textContent=dirty.has(section)?'有未保存修改，点击下一步将自动保存':'点击下一步将先保存当前设置';
+  }
   $('importFile').disabled=state.running||state.starting;
   $('deleteWorkspace').disabled=state.running||state.starting;
   $('deleteWorkspace').title=state.running||state.starting?'请先暂停此任务':'从任务列表移除，资料归档保留';
@@ -267,6 +289,12 @@ function renderState() {
       $('correction').value='';
       if($('saveCorrectionRule')){$('saveCorrectionRule').checked=false;delete $('saveCorrectionRule').dataset.userToggled;}
       $('rawResult').textContent=JSON.stringify(r.result,null,2);renderResultDetails($('resultDetails'),r);
+      if ($('modelStatusText')) {
+        const gradeDur = formatDurationMs(r.timing?.gradingMs ?? r.result?.timing?.gradingDurationMs);
+        $('modelStatusText').textContent = gradeDur
+          ? `AI 评分已完成（AI 耗时 ${gradeDur}），可在下方核对每小问得分与评语。`
+          : 'AI 评分已完成，可在下方核对每小问得分与评语。';
+      }
       $('dualSummary').hidden=!r.result.dualEval;
       $('dualSummary').textContent=r.result.dualEval?`双评：${{consensus:'一致',average:'阈值内平均',arbitration:'仲裁'}[r.result.dualEval.result]} · 主评 ${r.result.dualEval.a?.outputFailure?.isRequestFailure?'请求异常':r.result.dualEval.a?.score??'未通过校验'} / 复评 ${r.result.dualEval.b?.outputFailure?(r.result.dualEval.b.outputFailure.isRequestFailure?'请求异常':'未通过校验'):r.result.dualEval.b?.score??'未参与'}`:'';
     }
@@ -400,7 +428,7 @@ const handlers={
   bind:async()=>{if(!state.snapshot?.taskId)throw Error('请先检查阅卷页面');config.bindings ||= {};config.bindings[state.snapshot.taskId]=$('presetSelect').value;await save('当前页面已绑定方案');},
   savePreset:async()=>{const name=$('presetSelect').value,p=config.presets[name];const rubricChanged=textField(p.rubric)!==$('rubric').value;const maximumChanged=Number(p.scoring?.maxScore)!==Number($('maxScore').value);if(rubricChanged||maximumChanged)delete p.scoring?.items;for(const key of ['question','answer','rubric']) p[key]=updateField(p[key],$(key).value);p.workflowId=$('presetWorkflow').value;p.scoring={...p.scoring,maxScore:Number($('maxScore').value),roundStep:Number($('roundStep').value),roundMethod:$('roundMethod').value,units:[...document.querySelectorAll('.unit-row')].map(row=>({label:row.querySelector('[data-unit=label]').value.trim(),maxScore:Number(row.querySelector('[data-unit=maxScore]').value),roundStep:Number(row.querySelector('[data-unit=roundStep]').value)}))};enhancements.applyPreset(p);config.active=name;await save('当前任务方案已保存','presets');},
   saveProvider:async()=>{const p=config.providers[$('providerSelect').value];for(const key of ['protocol','endpoint','apiKey','apiKeyEnv','modelsEndpoint'])p[key]=$(key).value.trim();await save('供应商已保存','models');enhancements.provider();$('providerDialog').hidden=true;$('editProvider').setAttribute('aria-expanded','false');},
-  saveWorkflow:async()=>{const w=config.workflows[$('workflowSelect').value],entry=prefix=>({provider:$(prefix+'Provider').value,model:$(prefix+'Model').value.trim()});w.model=entry('primary');w.dualEval={...w.dualEval,enabled:$('dual').checked,questionType:$('questionType').value,threshold:Number($('threshold').value),secondary:entry('secondary'),arbitration:entry('arbitration')};enhancements.applyWorkflow(w);await save('工作流已保存','workflows');},
+  saveWorkflow:async()=>{const w=config.workflows[$('workflowSelect').value],entry=prefix=>({provider:$(prefix+'Provider').value,model:$(prefix+'Model').value.trim()});w.model=entry('primary');const dualEnabled=$('dual').checked;w.dualEval={...w.dualEval,enabled:dualEnabled,questionType:$('questionType').value,threshold:Number($('threshold').value),secondary:entry('secondary'),arbitration:entry('arbitration')};enhancements.applyWorkflow(w);let msg='工作流已保存';if(!dualEnabled&&(config.mode==='unattended'||$('mode').value==='unattended')){config.mode='normal';$('mode').value='normal';dirty.delete('grading');updateRuntimeControls();msg='工作流已保存；单评不支持“无人值守”，已自动切换为“5秒倒计时提交”';}await save(msg,'workflows');},
   fetchModels:async()=>{await handlers.saveProvider();await api('/api/models',{name:$('providerSelect').value});const selected=$('providerSelect').value;config=await api('/api/settings');$('providerSelect').value=selected;renderProvider();for(const p of ['primary','secondary','arbitration'])renderCatalog(p);notice('模型目录已更新',true);},
   savePlatform:async()=>{config.platform ||= {};config.browser ||= {};for(const input of document.querySelectorAll('[data-platform]')){const key=input.dataset.platform;if(key==='browser.url')config.browser.url=input.value;else config.platform[key]=key==='successValue'?JSON.parse(input.value):input.value;}config.platform.verified=$('verified').checked;await save('页面适配已保存','presets');},
   addUnit:()=>{addUnit();markDirty('presets');}, addPreset:()=>newName('新建方案','presets',()=>({question:'',answer:'',rubric:'',workflowId:Object.keys(config.workflows)[0],scoring:{maxScore:0,units:[],roundStep:1,roundMethod:'round'}})),addProvider:()=>newName('新建供应商','providers',()=>({protocol:'chat',endpoint:'',apiKey:'',models:[]})),addWorkflow:()=>newName('新建工作流','workflows',()=>({model:{provider:Object.keys(config.providers)[0],model:''},dualEval:{enabled:false}})),

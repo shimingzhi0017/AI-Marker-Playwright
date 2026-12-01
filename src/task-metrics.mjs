@@ -49,6 +49,12 @@ export function summarizeTaskMetrics(records = []) {
   let cachedTokens = 0;
   let reasoningTokens = 0;
 
+  let timingRecords = 0;
+  let gradingTimingRecords = 0;
+  let totalPaperDurationMs = 0;
+  let totalGradingDurationMs = 0;
+  const modelMap = new Map();
+
   for (const record of list) {
     const state = record?.state || 'unknown';
     byState[state] = (byState[state] || 0) + 1;
@@ -67,6 +73,8 @@ export function summarizeTaskMetrics(records = []) {
         total: 0,
         scoredCount: 0,
         _scoreSum: 0,
+        _durationSum: 0,
+        _durationCount: 0,
         correctionCount: 0,
         arbitratedCount: 0,
         totalTokens: 0,
@@ -127,14 +135,89 @@ export function summarizeTaskMetrics(records = []) {
       presetEntry.totalTokens += Number(usage.totalTokens) || 0;
       presetEntry.cachedTokens += Number(usage.cachedTokens) || 0;
     }
+
+    const recTiming = record?.timing;
+    const resTiming = record?.result?.timing || record?.originalResult?.timing;
+    const paperMs = Number.isFinite(recTiming?.activeDurationMs)
+      ? recTiming.activeDurationMs
+      : Number.isFinite(recTiming?.totalDurationMs)
+        ? recTiming.totalDurationMs
+        : Number.isFinite(resTiming?.gradingDurationMs)
+          ? resTiming.gradingDurationMs
+          : null;
+    const gradeMs = Number.isFinite(recTiming?.gradingMs)
+      ? recTiming.gradingMs
+      : Number.isFinite(resTiming?.gradingDurationMs)
+        ? resTiming.gradingDurationMs
+        : null;
+    if (paperMs !== null && paperMs >= 0) {
+      timingRecords++;
+      totalPaperDurationMs += paperMs;
+      presetEntry._durationSum += paperMs;
+      presetEntry._durationCount++;
+    }
+    if (gradeMs !== null && gradeMs >= 0) {
+      gradingTimingRecords++;
+      totalGradingDurationMs += gradeMs;
+    }
+    const modelEntries = Array.isArray(recTiming?.models) && recTiming.models.length
+      ? recTiming.models
+      : Array.isArray(resTiming?.models)
+        ? resTiming.models
+        : [];
+    for (const m of modelEntries) {
+      if (!m || !m.model || !Number.isFinite(m.durationMs) || m.durationMs < 0) continue;
+      const provider = m.provider || '';
+      const key = provider ? `${provider} / ${m.model}` : m.model;
+      let stat = modelMap.get(key);
+      if (!stat) {
+        stat = {
+          key,
+          provider,
+          model: m.model,
+          calls: 0,
+          completedCount: 0,
+          failedCount: 0,
+          totalDurationMs: 0,
+          _completedDurationSum: 0,
+          minDurationMs: Infinity,
+          maxDurationMs: 0
+        };
+        modelMap.set(key, stat);
+      }
+      stat.calls++;
+      stat.totalDurationMs += m.durationMs;
+      if (m.status === 'failed') {
+        stat.failedCount++;
+      } else if (m.status !== 'cancelled') {
+        stat.completedCount++;
+        stat._completedDurationSum += m.durationMs;
+        stat.minDurationMs = Math.min(stat.minDurationMs, m.durationMs);
+        stat.maxDurationMs = Math.max(stat.maxDurationMs, m.durationMs);
+      }
+    }
   }
 
   const byPreset = [...presetMap.values()]
-    .map(({ _scoreSum, ...entry }) => ({
+    .map(({ _scoreSum, _durationSum, _durationCount, ...entry }) => ({
       ...entry,
-      averageScore: entry.scoredCount ? Number((_scoreSum / entry.scoredCount).toFixed(2)) : null
+      averageScore: entry.scoredCount ? Number((_scoreSum / entry.scoredCount).toFixed(2)) : null,
+      avgDurationMs: _durationCount > 0 ? Math.round(_durationSum / _durationCount) : null
     }))
     .sort((a, b) => b.total - a.total || a.presetName.localeCompare(b.presetName, 'zh-CN'));
+
+  const byModel = [...modelMap.values()]
+    .map(({ _completedDurationSum, minDurationMs, maxDurationMs, ...stat }) => {
+      const denom = stat.completedCount > 0 ? stat.completedCount : stat.calls;
+      const num = stat.completedCount > 0 ? _completedDurationSum : stat.totalDurationMs;
+      return {
+        ...stat,
+        avgDurationMs: denom > 0 ? Math.round(num / denom) : 0,
+        minDurationMs: Number.isFinite(minDurationMs) ? minDurationMs : (stat.calls > 0 ? Math.round(stat.totalDurationMs / stat.calls) : 0),
+        maxDurationMs: stat.completedCount > 0 ? maxDurationMs : (stat.calls > 0 ? Math.round(stat.totalDurationMs / stat.calls) : 0)
+      };
+    })
+    .sort((a, b) => b.calls - a.calls || a.avgDurationMs - b.avgDurationMs);
 
   return {
     total: list.length,
@@ -173,6 +256,14 @@ export function summarizeTaskMetrics(records = []) {
       reasoningTokens,
       cacheHitRate: inputTokens > 0 ? Number((cachedTokens / inputTokens).toFixed(4)) : 0,
       avgTokensPerRecord: trackedRecords > 0 ? Math.round(totalTokens / trackedRecords) : 0
+    },
+    timing: {
+      trackedRecords: timingRecords,
+      totalPaperDurationMs,
+      totalGradingDurationMs,
+      avgPaperDurationMs: timingRecords > 0 ? Math.round(totalPaperDurationMs / timingRecords) : null,
+      avgGradingDurationMs: gradingTimingRecords > 0 ? Math.round(totalGradingDurationMs / gradingTimingRecords) : null,
+      byModel
     },
     byPreset
   };

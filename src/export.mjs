@@ -2,6 +2,17 @@ import fs from 'node:fs';
 import { detectImageMime } from './image-optimize.mjs';
 const escape = text => String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const details = result => result?.scoringDetails?.length ? result.scoringDetails : result?.subScores || [];
+const toSecondsCell = ms => Number.isFinite(ms) && ms >= 0 ? (ms / 1000).toFixed(2) : '';
+const modelDisplayName = entry => entry?.model ? (entry.provider ? `${entry.provider}/${entry.model}` : entry.model) : '';
+function extractRoleTiming(record, role, fallback) {
+  const models = record?.timing?.models?.length ? record.timing.models : record?.result?.timing?.models || [];
+  const matched = models.filter(m => m && m.role === role).at(-1);
+  if (matched) return { name: modelDisplayName(matched), durationMs: matched.durationMs };
+  if (fallback?.model || Number.isFinite(fallback?.durationMs)) {
+    return { name: modelDisplayName(fallback), durationMs: fallback.durationMs };
+  }
+  return { name: '', durationMs: undefined };
+}
 // Old records can recover student metadata only by an exact network paper ID match.
 export function enrichStudents(records, observationFile) {
   const students = new Map();
@@ -20,19 +31,31 @@ export function enrichStudents(records, observationFile) {
 export function exportHistory(records, file) {
   if (file.endsWith('.csv')) {
     const labels=[...new Set(records.flatMap(r=>details(r.result).map(s=>s.label)))];
-    const rows = [['记录ID','答卷编号','所属任务','时间','学生姓名','学生编号','学生用户ID','班级ID','学生信息状态','答卷ID','考试ID','题号','方案','运行模式','状态','模型总分','最终分数','主评总分','复评总分','双阅结果','实际口径','总Token','缓存Token','口径核验','规则疑点','识别状态','识别答案','评分依据','人工改分原因','服务器确认','错误原因',...labels.map(l=>`${l}得分`),...labels.map(l=>`${l}评分依据`)], ...records.map(r => {
+    const rows = [['记录ID','答卷编号','所属任务','时间','学生姓名','学生编号','学生用户ID','班级ID','学生信息状态','答卷ID','考试ID','题号','方案','运行模式','状态','模型总分','最终分数','主评总分','复评总分','双阅结果','实际口径','总Token','缓存Token','口径核验','规则疑点','识别状态','识别答案','评分依据','人工改分原因','服务器确认','错误原因','整卷处理耗时(秒)','AI评分耗时(秒)','主评供应商/模型','主评耗时(秒)','复评供应商/模型','复评耗时(秒)','仲裁供应商/模型','仲裁耗时(秒)',...labels.map(l=>`${l}得分`),...labels.map(l=>`${l}评分依据`)], ...records.map(r => {
       const s=r.student || r.snapshot?.networkTopic?.student; const result=r.result, d=result?.dualEval;
       const issueSummary = (result?.gradingIssues || []).map(i => i?.reason || i?.location).filter(Boolean).join('；');
       const policyStatus = result?.policyVerification?.status || (result?.policyAudit?.issues?.length ? `待核对(${result.policyAudit.issues.length})` : '');
-      return [r.id,r.submissionCode,r.workspaceName,r.time,s?.name,s?.userCode,s?.userId,s?.classId,s?.userCode || s?.userId ? '已匹配' : '未保存学生标识',r.snapshot?.networkTopic?.scanRecordId || r.snapshot?.paperId,r.snapshot?.pageContext?.examId,r.snapshot?.legacyTaskId || r.taskId,r.presetName,r.mode,r.state,result?.rawScore ?? result?.score,result?.score,d?.a?.score,d?.b?.score,d?.result,result?.gradingMode,result?.totalUsage?.totalTokens,result?.totalUsage?.cachedTokens,policyStatus,issueSummary,result?.recognition?.status,result?.studentAnswer,result?.comment,r.correctionReason,r.receipt?.confirmed ? '是' : '否',r.error,...labels.map(l=>details(result).find(s=>s.label===l)?.score),...labels.map(l=>{const s=details(result).find(s=>s.label===l);return s?.reason || s?.comment;})];
+      const paperMs = r.timing?.activeDurationMs ?? r.timing?.totalDurationMs ?? result?.timing?.gradingDurationMs;
+      const gradeMs = r.timing?.gradingMs ?? result?.timing?.gradingDurationMs;
+      const tPrimary = extractRoleTiming(r, '主评', d?.a || (!d ? result : undefined));
+      const tSecondary = extractRoleTiming(r, '复评', d?.b);
+      const tArbiter = extractRoleTiming(r, '仲裁', d?.verdict);
+      return [r.id,r.submissionCode,r.workspaceName,r.time,s?.name,s?.userCode,s?.userId,s?.classId,s?.userCode || s?.userId ? '已匹配' : '未保存学生标识',r.snapshot?.networkTopic?.scanRecordId || r.snapshot?.paperId,r.snapshot?.pageContext?.examId,r.snapshot?.legacyTaskId || r.taskId,r.presetName,r.mode,r.state,result?.rawScore ?? result?.score,result?.score,d?.a?.score,d?.b?.score,d?.result,result?.gradingMode,result?.totalUsage?.totalTokens,result?.totalUsage?.cachedTokens,policyStatus,issueSummary,result?.recognition?.status,result?.studentAnswer,result?.comment,r.correctionReason,r.receipt?.confirmed ? '是' : '否',r.error,toSecondsCell(paperMs),toSecondsCell(gradeMs),tPrimary.name,toSecondsCell(tPrimary.durationMs),tSecondary.name,toSecondsCell(tSecondary.durationMs),tArbiter.name,toSecondsCell(tArbiter.durationMs),...labels.map(l=>details(result).find(s=>s.label===l)?.score),...labels.map(l=>{const s=details(result).find(s=>s.label===l);return s?.reason || s?.comment;})];
     })];
     fs.writeFileSync(file, '\ufeff' + rows.map(row => row.map(cell => {const text=String(cell ?? '');return `"${(/^[=+@-]/.test(text) ? "'"+text : text).replace(/"/g, '""')}"`;}).join(',')).join('\r\n')); return;
   }
   if (file.endsWith('.html')) {
     const articles = records.map(r => {
       const usageInfo = r.result?.totalUsage ? `Token：共 ${r.result.totalUsage.totalTokens}（缓存 ${r.result.totalUsage.cachedTokens || 0}，调用 ${r.result.totalUsage.calls || 0} 次）` : '';
+      const paperMs = r.timing?.activeDurationMs ?? r.timing?.totalDurationMs ?? r.result?.timing?.gradingDurationMs;
+      const modelTimings = (r.timing?.models?.length ? r.timing.models : r.result?.timing?.models || [])
+        .filter(m => m && m.model && Number.isFinite(m.durationMs))
+        .map(m => `${m.role} ${modelDisplayName(m)} ${(m.durationMs / 1000).toFixed(1)}s`);
+      const timingInfo = Number.isFinite(paperMs)
+        ? `耗时：${(paperMs / 1000).toFixed(1)}s${modelTimings.length ? `（${modelTimings.join(' / ')}）` : ''}`
+        : (modelTimings.length ? `耗时：${modelTimings.join(' / ')}` : '');
       const verifyInfo = [r.result?.gradingMode ? `口径：${r.result.gradingMode}` : '', r.result?.policyVerification?.status ? `核验：${r.result.policyVerification.status}` : '', r.result?.recognition?.status ? `识别：${r.result.recognition.status}` : ''].filter(Boolean).join(' · ');
-      const metaLine = [verifyInfo, usageInfo].filter(Boolean).join(' · ');
+      const metaLine = [verifyInfo, usageInfo, timingInfo].filter(Boolean).join(' · ');
       const issueLine = r.result?.gradingIssues?.length ? `<p>规则疑点：${escape(r.result.gradingIssues.map(i => `${i.location ? `${i.location}：` : ''}${i.reason}`).join('；'))}</p>` : '';
       const imgTags = (r.imageFiles || []).map(imgFile => {
         if (!fs.existsSync(imgFile)) return '';

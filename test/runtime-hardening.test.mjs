@@ -11,10 +11,13 @@ import { Store } from '../src/store.mjs';
 import { Runner } from '../src/runner.mjs';
 import { blackRatio, detectBlank } from '../src/blank.mjs';
 import {
+  grade,
   requestModel,
   resetModelCapabilityCache,
   parseRetryAfterMs,
-  extractHttpErrorSummary
+  extractHttpErrorSummary,
+  DEFAULT_RATE_LIMIT_BACKOFF_MS,
+  DEFAULT_SERVER_ERROR_BACKOFF_MS
 } from '../src/models.mjs';
 import { createApp } from '../src/server.mjs';
 import { launchBrowser } from '../src/browser.mjs';
@@ -136,14 +139,114 @@ test('model-client capability cache isolates models, handles double 429 with Ret
   assert.equal(recovered, '{"score":4}');
   assert.equal(bodies.length, 3);
 
-  // Exhausted 429 surfaces sanitized upstream summary
+  // Exhausted 429 surfaces sanitized upstream summary after all stepped retries
   mode = 'rate_limit_exhausted';
   bodies.length = 0;
+  const budget = { remaining: 2 };
   await assert.rejects(
-    requestModel(provider, 'modern-m', prompt, [], undefined, { remaining: 6 }),
+    requestModel(provider, 'modern-m', prompt, [], undefined, budget),
     /模型服务HTTP 429：Quota exceeded for sk-\[redacted\]/
   );
-  assert.equal(bodies.length, 3);
+  assert.equal(bodies.length, 1 + DEFAULT_RATE_LIMIT_BACKOFF_MS.length);
+  // Transient 429 retries must not consume extra logical budget slots beyond the 1 request call
+  assert.equal(budget.remaining, 1);
+});
+
+test('dual review on same provider staggers secondary, coordinates 429 cooldown slots, and preserves requestBudget for arbitration', async t => {
+  resetModelCapabilityCache();
+  assert.deepEqual(DEFAULT_RATE_LIMIT_BACKOFF_MS, [3000, 8000, 15000, 30000]);
+  assert.deepEqual(DEFAULT_SERVER_ERROR_BACKOFF_MS, [1000, 4000, 10000]);
+
+  const arrivals = [];
+  const counts = { primary: 0, secondary: 0, arbitration: 0 };
+  const makePayload = score => ({
+    gradingMode: 'normal',
+    score,
+    studentAnswer: 'x=2',
+    comment: `得分${score}`,
+    subScores: [],
+    scoringDetails: [{ id: 'scoring-item-question-1', label: '第（1）问', score, maxScore: 10, studentAnswer: 'x=2', reason: `给${score}分` }],
+    recognition: { status: 'clear', coverageChecked: true, notes: [], issues: [] },
+    gradingIssues: []
+  });
+
+  const server = http.createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    const model = body.model;
+    counts[model] = (counts[model] || 0) + 1;
+    arrivals.push({ model, attempt: counts[model], at: Date.now() });
+    res.setHeader('Content-Type', 'application/json');
+
+    // Simulate exact real-world failure: primary hits 429 twice, secondary hits 429 -> 503 -> 503 before recovering!
+    if (model === 'primary' && counts.primary <= 2) {
+      res.writeHead(429);
+      res.end(JSON.stringify({ error: { message: 'Upstream rate limit exceeded, please retry later' } }));
+      return;
+    }
+    if (model === 'secondary' && counts.secondary === 1) {
+      res.writeHead(429);
+      res.end(JSON.stringify({ error: { message: 'Upstream rate limit exceeded, please retry later' } }));
+      return;
+    }
+    if (model === 'secondary' && counts.secondary <= 3) {
+      res.writeHead(503);
+      res.end(JSON.stringify({ error: { message: 'Service temporarily busy' } }));
+      return;
+    }
+    // Primary gives 6, secondary gives 10 -> triggers arbitration (which requires remaining budget!)
+    const score = model === 'primary' ? 6 : model === 'secondary' ? 10 : 8;
+    res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(makePayload(score)) } }] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  const config = {
+    workflowId: 'w',
+    answer: 'x=2',
+    rubric: '① 第（1）问：满分10分\n完整正确得10分。',
+    scoring: { strictness: 'normal', maxScore: 10, units: [] }
+  };
+  const settings = {
+    requestBudget: 6,
+    providers: {
+      sharedProxy: {
+        endpoint: `http://127.0.0.1:${server.address().port}/v1`,
+        apiKey: 'same-key',
+        staggerMs: 80,
+        cooldownSpacingMs: 60,
+        rateLimitBackoffMs: [90, 120, 150, 180],
+        serverErrorBackoffMs: [60, 90, 120]
+      }
+    },
+    workflows: {
+      w: {
+        model: { provider: 'sharedProxy', model: 'primary' },
+        dualEval: {
+          enabled: true,
+          questionType: 'subjective',
+          threshold: 2,
+          secondary: { provider: 'sharedProxy', model: 'secondary' },
+          arbitration: { provider: 'sharedProxy', model: 'arbitration' }
+        }
+      }
+    }
+  };
+
+  const progressEvents = [];
+  const result = await grade(config, settings, [], undefined, e => progressEvents.push(e));
+  assert.equal(result.score, 8);
+  assert.equal(result.dualEval.result, 'arbitration');
+  assert.equal(counts.primary, 3);
+  assert.equal(counts.secondary, 4);
+  assert.equal(counts.arbitration, 1);
+
+  const firstPrimary = arrivals.find(a => a.model === 'primary' && a.attempt === 1);
+  const firstSecondary = arrivals.find(a => a.model === 'secondary' && a.attempt === 1);
+  // Secondary staggered + gated behind primary's initial 429 cooldown instead of colliding at t=0
+  assert.ok(firstSecondary.at - firstPrimary.at >= 70, `expected stagger/cooldown gap, got ${firstSecondary.at - firstPrimary.at}ms`);
+  assert.ok(progressEvents.some(e => e.role === '主评' && /接口限流\(429\)/.test(e.message || '')));
 });
 
 test('cli.mjs models uses listModels without response.ok() TypeError and saves models atomically', async t => {

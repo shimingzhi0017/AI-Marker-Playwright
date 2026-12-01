@@ -463,6 +463,8 @@ function embeddedPolicyLineSet() {
   return lines;
 }
 
+const BUILTIN_POLICY_LINE_PREFIX_RE = /^(?:真实作答通用边界|答案归属与矛盾|要点与优先边界|资料缺失与依据|解答题有效解法与合并步骤规则|解答题错算与错误延续规则|(?:宽松|正常|严格)模式下的(?:物理)?解答题|宽松和正常口径的满分判断先于逐点扣分|物理解答题方程与结果赋分规则|刹车区间的充分证据示例（仅示范判定，数值不照搬）|物理矢量与正负号判定规则|物理含义与等价表达核验|数学解答题关键过程赋分规则|数学错算与步骤依赖规则|按答案逐项给分规则|按答案逐项给分（(?:宽松|正常|严格)）|按等级综合评价规则|等级评价倾向（(?:宽松|正常|严格)）|文科与综合要点评分规则|(?:宽松|正常|严格)模式下的文科答题|文科与综合要点满分先核查|评分标准执行顺序|解答题反馈要求|评分反馈要求|(?:语文|数学|英语|物理|化学|生物|政治|历史|地理)真实阅卷核验|题型细分核验（[^）]+）)：/u;
+
 /**
  * Strip duplicate/stale built-in policy paragraphs (and conflicting mode headers
  * when overridden) at prompt assembly time without mutating the saved rubric.
@@ -483,7 +485,7 @@ export function stripEmbeddedPolicyTemplates(rubric, options = {}) {
       if (cleaned.length && cleaned[cleaned.length - 1] !== '') cleaned.push('');
       continue;
     }
-    if (policyLines.has(line)) continue;
+    if (policyLines.has(line) || BUILTIN_POLICY_LINE_PREFIX_RE.test(line)) continue;
     if (overrideLabel) {
       let changed = false;
       line = line.replace(modePattern, (match, foundLabel) => {

@@ -1,4 +1,4 @@
-import {renderResultDetails} from './result-details.js';
+import {renderResultDetails, formatDurationMs} from './result-details.js';
 
 function wasArbitrated(record) {
   return record.result?.dualEval?.result === 'arbitration'
@@ -55,6 +55,7 @@ export function createHistoryUI({$, api, states, getPage, setPage, setSelectedRe
           ...(metrics.submittedCount ? [{ text: `已提交 ${metrics.submittedCount}/${metrics.total}`, tone: 'brand' }] : []),
           ...(metrics.dualEval?.total ? [{ text: `仲裁 ${metrics.dualEval.arbitrated}/${metrics.dualEval.total}`, tone: 'info', filter: 'arbitrated' }] : []),
           ...(metrics.correctionCount ? [{ text: `改分 ${metrics.correctionCount} 次`, tone: 'info', filter: 'corrected' }] : []),
+          ...(Number.isFinite(metrics.timing?.avgPaperDurationMs) ? [{ text: `均耗时 ${formatDurationMs(metrics.timing.avgPaperDurationMs)}`, tone: 'info' }] : []),
           ...(metrics.usage?.totalTokens ? [{ text: `Token ${metrics.usage.totalTokens}（缓存 ${(metrics.usage.cacheHitRate * 100).toFixed(0)}%）`, tone: 'neutral' }] : []),
           ...((metrics.verification?.policyIssueCount || metrics.verification?.consistencyIssueCount)
             ? [{ text: `核验告警 ${metrics.verification.policyIssueCount + metrics.verification.consistencyIssueCount}`, tone: 'warning', filter: 'alerted' }]
@@ -91,6 +92,59 @@ export function createHistoryUI({$, api, states, getPage, setPage, setSelectedRe
         metricsEl.replaceChildren();
         metricsEl.hidden = true;
       }
+      let timingPanel = $('historyModelTimings');
+      const byModel = metrics?.timing?.byModel || [];
+      if (byModel.length > 0) {
+        if (!timingPanel) {
+          timingPanel = document.createElement('details');
+          timingPanel.id = 'historyModelTimings';
+          timingPanel.className = 'model-timing-panel';
+          metricsEl.after(timingPanel);
+        }
+        const wasOpen = timingPanel.open;
+        const summary = document.createElement('summary');
+        const avgGradeText = Number.isFinite(metrics.timing.avgGradingDurationMs)
+          ? ` · 单卷AI均耗时 ${formatDurationMs(metrics.timing.avgGradingDurationMs)}`
+          : '';
+        summary.textContent = `各供应商 / 模型耗时统计（共 ${byModel.length} 个模型${avgGradeText}）`;
+        const wrap = document.createElement('div');
+        wrap.className = 'table-wrap';
+        const table = document.createElement('table');
+        table.className = 'model-timing-table';
+        const thead = document.createElement('thead');
+        const headRow = document.createElement('tr');
+        for (const col of ['供应商 / 模型', '调用次数', '平均耗时', '最快', '最慢', '异常次数']) {
+          const th = document.createElement('th');
+          th.textContent = col;
+          headRow.append(th);
+        }
+        thead.append(headRow);
+        const tbody = document.createElement('tbody');
+        for (const item of byModel) {
+          const tr = document.createElement('tr');
+          for (const val of [
+            item.key,
+            `${item.calls} 次`,
+            formatDurationMs(item.avgDurationMs) || '—',
+            formatDurationMs(item.minDurationMs) || '—',
+            formatDurationMs(item.maxDurationMs) || '—',
+            item.failedCount ? `${item.failedCount} 次` : '0'
+          ]) {
+            const td = document.createElement('td');
+            td.textContent = val;
+            tr.append(td);
+          }
+          tbody.append(tr);
+        }
+        table.append(thead, tbody);
+        wrap.append(table);
+        timingPanel.replaceChildren(summary, wrap);
+        timingPanel.open = wasOpen;
+        timingPanel.hidden = false;
+      } else if (timingPanel) {
+        timingPanel.replaceChildren();
+        timingPanel.hidden = true;
+      }
     }
     $('historyPage').textContent = `第 ${result.page} / ${result.totalPages} 页`;
     $('historyPrev').disabled = result.page <= 1;
@@ -104,6 +158,14 @@ export function createHistoryUI({$, api, states, getPage, setPage, setSelectedRe
       const cell = document.createElement('td');
       cell.textContent = value;
       row.append(cell);
+    }
+    const paperMs = record.timing?.activeDurationMs ?? record.timing?.totalDurationMs ?? record.result?.timing?.gradingDurationMs;
+    if (Number.isFinite(paperMs) && paperMs >= 0) {
+      const durBadge = document.createElement('span');
+      durBadge.className = 'duration-badge';
+      durBadge.title = '本卷处理耗时';
+      durBadge.textContent = formatDurationMs(paperMs);
+      row.children[0].append(document.createTextNode(' '), durBadge);
     }
     if (wasArbitrated(record)) {
       row.classList.add('arbitration-row');

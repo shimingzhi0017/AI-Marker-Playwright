@@ -742,10 +742,16 @@ dialog .footer-actions{margin:0;padding:14px 20px;border-top:1px solid var(--lin
 #historyRows tr.history-submitted td{color:var(--faint)}
 #historyRows tr.history-submitted:hover{background:var(--surface-2)}
 #historyRows tr.history-submitted td:nth-child(3){font-weight:400}
-.arbitration-badge,.alert-badge,.corrected-badge{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600;white-space:nowrap}
+.arbitration-badge,.alert-badge,.corrected-badge,.duration-badge{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
 .arbitration-badge{border:1px solid #e2d5f0;background:#f5effb;color:#76509a}
 .alert-badge{border:1px solid var(--warning-line);background:var(--warning-soft);color:var(--warning)}
 .corrected-badge{border:1px solid #c6d7e4;background:var(--info-soft);color:var(--info)}
+.duration-badge{border:1px solid var(--line);background:var(--surface-2);color:var(--muted);font-weight:550}
+.model-timing-panel{margin:0 0 12px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface-2);font-size:12px}
+.model-timing-panel>summary{cursor:pointer;font-weight:600;color:var(--ink-2);user-select:none}
+.model-timing-panel[open]>summary{margin-bottom:8px}
+.model-timing-panel .table-wrap{margin:0;background:var(--surface)}
+.model-timing-table{width:100%;min-width:480px!important;font-variant-numeric:tabular-nums}
 .arbitration-row{background:#fcf7ff}
 #historyEmpty{margin-top:10px}
 
@@ -998,9 +1004,9 @@ dialog .footer-actions{margin:0;padding:14px 20px;border-top:1px solid var(--lin
   .history-filter{grid-template-columns:1fr 1fr}
   .history-filter>label:first-child{grid-column:1/-1}
   .history-filter #historyCount{grid-column:1/-1}
-  #history .table-wrap{overflow:visible;border:0;border-radius:0}
-  #history table,#history thead,#history tbody,#history tr,#history td{display:block;width:100%;min-width:0}
-  #history thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  #history>.card>.table-wrap{overflow:visible;border:0;border-radius:0}
+  #history>.card>.table-wrap table,#history>.card>.table-wrap thead,#history>.card>.table-wrap tbody,#history>.card>.table-wrap tr,#history>.card>.table-wrap td{display:block;width:100%;min-width:0}
+  #history>.card>.table-wrap thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   #historyRows tr{margin-bottom:8px;padding:11px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface)!important}
   #historyRows tr.history-pending{border-color:var(--warning-line);background:var(--warning-soft)!important}
   #historyRows tr.history-conflict{border-color:#e2d5f0;background:#fcf8ff!important}
@@ -1121,7 +1127,7 @@ dialog .footer-actions{margin:0;padding:14px 20px;border-top:1px solid var(--lin
 .deduction-badge-conflict{border-left-color:var(--danger);background:var(--danger-soft)}
 .deduction-badge-conflict .deduction-points,.deduction-badge-conflict .deduction-meta{color:var(--danger);font-weight:600}
 .model-role-progress{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
-.role-progress-chip{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--surface-soft,#f3f6f4);color:var(--ink,#1d2b24);border:1px solid var(--line,#d6e0da)}
+.role-progress-chip{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;background:var(--surface-soft,#f3f6f4);color:var(--ink,#1d2b24);border:1px solid var(--line,#d6e0da)}
 .role-progress-chip[data-status="retrying"]{background:#fff7ed;color:#9a3412;border-color:#fdba74}
 .role-progress-chip[data-status="completed"]{background:#ecfdf5;color:#065f46;border-color:#6ee7b7}
 .role-progress-chip[data-status="failed"]{background:#fef2f2;color:#b91c1c;border-color:#fca5a5}

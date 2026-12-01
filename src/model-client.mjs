@@ -195,7 +195,57 @@ function parseSseStream(rawText, protocol) {
   return { text: contentParts.join(''), usage: lastUsage ? extractUsage({ usage: lastUsage }, 'chat') : null };
 }
 
-function buildRequestBody({ protocol, model, prompt, urls, maxOutputTokens, reasoningEffort, jsonMode, mergeSystemPrompt, temperature, stream = false }) {
+export const THINKING_BUDGET_BY_EFFORT = Object.freeze({
+  none: 0,
+  minimal: 512,
+  low: 1024,
+  medium: 2048,
+  high: 4096,
+  xhigh: 8192
+});
+
+function isDashScopeOrQwenTarget(endpointUrl, model) {
+  return /(?:qianwen|dashscope|aliyuncs)/iu.test(String(endpointUrl || ''))
+    || /(?:^|\/)(?:cmaas-)?qwen/iu.test(String(model || ''));
+}
+
+function isZhipuGlmThinkingModel(endpointUrl, model) {
+  if (isDashScopeOrQwenTarget(endpointUrl, model)) return false;
+  return /(?:^|\/)(?:cmaas-)?glm-(?:4\.[5-9]|5)/iu.test(String(model || ''));
+}
+
+function buildGeminiThinkingConfig(model, effort) {
+  const m = String(model || '');
+  if (/gemini-2\.5/iu.test(m)) {
+    return { thinkingBudget: THINKING_BUDGET_BY_EFFORT[effort] ?? 1024 };
+  }
+  const isGen4Plus = /gemini-(?:[4-9]|\d{2})/iu.test(m);
+  const levelMap = {
+    none: isGen4Plus ? 'LOW' : 'MINIMAL',
+    minimal: isGen4Plus ? 'LOW' : 'MINIMAL',
+    low: 'LOW',
+    medium: 'MEDIUM',
+    high: 'HIGH',
+    xhigh: 'HIGH'
+  };
+  return { thinkingLevel: levelMap[effort] || 'LOW' };
+}
+
+function buildRequestBody({
+  protocol,
+  model,
+  endpointUrl = '',
+  prompt,
+  urls,
+  maxOutputTokens,
+  reasoningEffort,
+  useReasoningEffort = true,
+  useVendorThinking = true,
+  jsonMode,
+  mergeSystemPrompt,
+  temperature,
+  stream = false
+}) {
   const isStructured = Boolean(prompt && typeof prompt === 'object');
   const rawSystem = isStructured ? String(prompt.system || '') : '';
   const rawUser = isStructured ? String(prompt.user || '') : String(prompt ?? '');
@@ -213,7 +263,8 @@ function buildRequestBody({ protocol, model, prompt, urls, maxOutputTokens, reas
     const generationConfig = {
       ...(jsonMode === false ? {} : { responseMimeType: 'application/json' }),
       ...(maxOutputTokens ? { maxOutputTokens } : {}),
-      ...(hasTemperature ? { temperature } : {})
+      ...(hasTemperature ? { temperature } : {}),
+      ...(reasoningEffort && useReasoningEffort ? { thinkingConfig: buildGeminiThinkingConfig(model, reasoningEffort) } : {})
     };
     return {
       ...(systemText ? { systemInstruction: { parts: [{ text: systemText }] } } : {}),
@@ -241,21 +292,100 @@ function buildRequestBody({ protocol, model, prompt, urls, maxOutputTokens, reas
   if (maxOutputTokens) body[protocol === 'responses' ? 'max_output_tokens' : 'max_tokens'] = maxOutputTokens;
   if (hasTemperature) body.temperature = temperature;
   if (reasoningEffort) {
-    if (protocol === 'responses') body.reasoning = { effort: reasoningEffort };
-    else body.reasoning_effort = reasoningEffort;
+    if (protocol === 'responses') {
+      if (useReasoningEffort) body.reasoning = { effort: reasoningEffort };
+    } else {
+      if (useReasoningEffort) body.reasoning_effort = reasoningEffort;
+      if (useVendorThinking) {
+        if (isDashScopeOrQwenTarget(endpointUrl, model)) {
+          if (reasoningEffort === 'none') {
+            body.enable_thinking = false;
+          } else if (Object.hasOwn(THINKING_BUDGET_BY_EFFORT, reasoningEffort)) {
+            body.enable_thinking = true;
+            body.thinking_budget = THINKING_BUDGET_BY_EFFORT[reasoningEffort];
+          }
+        } else if (isZhipuGlmThinkingModel(endpointUrl, model) && reasoningEffort === 'none') {
+          body.thinking = { type: 'disabled' };
+        }
+      }
+    }
   }
   return body;
 }
 
 const MAX_CAPABILITY_CACHE_SIZE = 500;
 const capabilityCache = new Map();
+const providerCooldown = new Map();
+
+export const DEFAULT_RATE_LIMIT_BACKOFF_MS = [3000, 8000, 15000, 30000];
+export const DEFAULT_SERVER_ERROR_BACKOFF_MS = [1000, 4000, 10000];
+
+export function isLoopbackEndpoint(rawUrl) {
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/iu.test(String(rawUrl || '').trim());
+}
 
 export function resetModelCapabilityCache() {
   capabilityCache.clear();
+  providerCooldown.clear();
 }
 
 function capabilityKey(provider, model) {
   return `${provider.protocol || 'chat'}\0${endpoint(provider)}\0${model}`;
+}
+
+function providerCooldownKey(provider, apiKey) {
+  if (provider.disableCooldownGate) return '';
+  return `${endpoint(provider)}\0${apiKey || ''}`;
+}
+
+function getCooldownEntry(key) {
+  let entry = providerCooldown.get(key);
+  if (!entry) {
+    if (providerCooldown.size >= MAX_CAPABILITY_CACHE_SIZE) {
+      providerCooldown.delete(providerCooldown.keys().next().value);
+    }
+    entry = { blockedUntil: 0, nextSlotAt: 0 };
+    providerCooldown.set(key, entry);
+  }
+  return entry;
+}
+
+function reserveRetryCooldownWaitMs(key, rawWaitMs, spacingMs = 0) {
+  if (!key || !(rawWaitMs > 0)) return rawWaitMs;
+  const now = Date.now();
+  const entry = getCooldownEntry(key);
+  entry.blockedUntil = Math.max(entry.blockedUntil, now + rawWaitMs);
+  const sendAt = Math.max(entry.blockedUntil, entry.nextSlotAt);
+  entry.nextSlotAt = sendAt + Math.max(0, spacingMs);
+  return Math.max(50, sendAt - now);
+}
+
+function reserveActiveCooldownWaitMs(key, spacingMs = 0) {
+  if (!key) return 0;
+  const entry = providerCooldown.get(key);
+  if (!entry) return 0;
+  const now = Date.now();
+  if (entry.blockedUntil <= now && entry.nextSlotAt <= now) {
+    providerCooldown.delete(key);
+    return 0;
+  }
+  const sendAt = Math.max(now, entry.blockedUntil, entry.nextSlotAt);
+  entry.nextSlotAt = sendAt + Math.max(0, spacingMs);
+  return Math.max(0, sendAt - now);
+}
+
+function remainingBlockedMs(key) {
+  if (!key) return 0;
+  const entry = providerCooldown.get(key);
+  if (!entry) return 0;
+  const delta = entry.blockedUntil - Date.now();
+  return delta > 300 ? delta : 0;
+}
+
+function withBackoffJitter(baseMs, allowJitter) {
+  if (!allowJitter || baseMs < 500) return baseMs;
+  const maxJitter = Math.min(500, Math.floor(baseMs * 0.15));
+  return baseMs + Math.floor(Math.random() * (maxJitter + 1));
 }
 
 function updateCapabilityCache(key, patch) {
@@ -267,17 +397,17 @@ function updateCapabilityCache(key, patch) {
   capabilityCache.set(key, { ...existing, ...patch });
 }
 
-export function parseRetryAfterMs(header) {
+export function parseRetryAfterMs(header, maxMs = 15000) {
   if (typeof header !== 'string' || !header.trim()) return null;
   const trimmed = header.trim();
   if (/^\d+(?:\.\d+)?$/u.test(trimmed)) {
     const ms = Math.round(Number(trimmed) * 1000);
-    return Number.isFinite(ms) ? Math.min(15000, Math.max(50, ms)) : null;
+    return Number.isFinite(ms) ? Math.min(maxMs, Math.max(50, ms)) : null;
   }
   const ts = Date.parse(trimmed);
   if (!Number.isFinite(ts)) return null;
   const delta = ts - Date.now();
-  return Math.min(15000, Math.max(50, delta));
+  return Math.min(maxMs, Math.max(50, delta));
 }
 
 export function extractHttpErrorSummary(text) {
@@ -330,6 +460,19 @@ async function fetchTextWithIdleTimeout(url, init, outerSignal, idleMs) {
   }
 }
 
+function isQuotaExhaustedError(text) {
+  return /企业总额度已全部用尽|额度已用尽|余额不足|insufficient[_\s-]*quota|exceeded your current quota|out of credits|credit balance is too low|\bbilling\b/iu.test(String(text || ''));
+}
+
+function isTransientStreamOrUpstreamError(error) {
+  const message = String(error?.message || '');
+  if (!message || isQuotaExhaustedError(message)) return false;
+  if (/invalid[_\s-]*api[_\s-]*key|unauthorized|forbidden|authentication|permission|invalid.*model|model.*not.*found|does not exist|context.*length|maximum context|too many tokens|\b(?:401|403|404)\b/iu.test(message)) {
+    return false;
+  }
+  return /upstream|http\/2|stream\s*(?:failed|error|closed|reset|aborted)|bad\s*gateway|gateway\s*timeout|overloaded|rate\s*limit|too\s*many\s*requests|try\s*again|temporarily\s*unavailable|service\s*unavailable|connection\s*(?:reset|closed|aborted)|socket\s*hang\s*up|internal\s*server\s*error|server\s*error|econnreset|epipe|etimedout|模型流式响应未正常结束|模型服务返回错误/iu.test(message);
+}
+
 export async function requestModel(provider, model, prompt, images, signal, budget = { remaining: 3 }) {
   const protocol = provider.protocol || 'chat';
   const apiKey = provider.apiKey || process.env[provider.apiKeyEnv || ''];
@@ -346,6 +489,16 @@ export async function requestModel(provider, model, prompt, images, signal, budg
   const hasStructuredSystem = Boolean(prompt && typeof prompt === 'object' && prompt.system);
   const capKey = provider.disableCapabilityCache ? '' : capabilityKey(provider, model);
   const cached = capKey ? capabilityCache.get(capKey) : undefined;
+  const loopback = isLoopbackEndpoint(url);
+  const cooldownKey = providerCooldownKey(provider, apiKey);
+  const cooldownSpacingMs = Number.isFinite(provider.cooldownSpacingMs) ? provider.cooldownSpacingMs : (loopback ? 0 : 1200);
+  const rateLimitBackoff = Array.isArray(provider.rateLimitBackoffMs) && provider.rateLimitBackoffMs.length
+    ? provider.rateLimitBackoffMs
+    : DEFAULT_RATE_LIMIT_BACKOFF_MS;
+  const serverErrorBackoff = Array.isArray(provider.serverErrorBackoffMs) && provider.serverErrorBackoffMs.length
+    ? provider.serverErrorBackoffMs
+    : DEFAULT_SERVER_ERROR_BACKOFF_MS;
+  const allowJitter = provider.disableBackoffJitter ? false : !loopback;
   let useJsonMode = cached?.jsonModeUnsupported ? false : (protocol === 'gemini' ? provider.jsonMode !== false : provider.jsonMode === true);
   let mergeSystem = !!provider.mergeSystemPrompt || !!cached?.systemUnsupported;
   let useStream = protocol !== 'gemini' && provider.stream !== false && !cached?.streamUnsupported;
@@ -354,21 +507,42 @@ export async function requestModel(provider, model, prompt, images, signal, budg
   let downgradedSystem = !!cached?.systemUnsupported;
   let downgradedStream = !!cached?.streamUnsupported;
   let useTemperature = Number.isFinite(provider.temperature) && !cached?.temperatureUnsupported;
+  let activeReasoningEffort = cached?.downgradedEffort?.[provider.reasoningEffort] || provider.reasoningEffort;
+  let useReasoningEffort = Boolean(activeReasoningEffort) && !cached?.reasoningUnsupported;
+  let useVendorThinking = Boolean(activeReasoningEffort) && protocol === 'chat' && !cached?.vendorThinkingUnsupported;
+  let downgradedVendorThinking = !!cached?.vendorThinkingUnsupported;
+  let downgradedReasoning = !!cached?.reasoningUnsupported;
+  let downgradedEffortLevel = Boolean(cached?.downgradedEffort?.[provider.reasoningEffort]);
   let rateLimitRetries = 0;
   let serverErrorRetries = 0;
   let retriedTransient = false;
   let retriedOpaque400 = false;
+  let reservedCooldownSlot = false;
 
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 12; attempt++) {
     signal?.throwIfAborted();
     if (budget.remaining-- <= 0) throw Error('本份答卷模型请求预算用尽');
+    if (reservedCooldownSlot) {
+      reservedCooldownSlot = false;
+      const extraWaitMs = remainingBlockedMs(cooldownKey);
+      if (extraWaitMs > 0) await retryDelay(extraWaitMs, signal);
+    } else {
+      const gateWaitMs = reserveActiveCooldownWaitMs(cooldownKey, cooldownSpacingMs);
+      if (gateWaitMs > 0) {
+        budget.onProgress?.({ status: 'retrying', model, message: `同供应商接口限流冷却中，${gateWaitMs}ms后发送请求` });
+        await retryDelay(gateWaitMs, signal);
+      }
+    }
     const body = buildRequestBody({
       protocol,
       model,
+      endpointUrl: url,
       prompt,
       urls,
       maxOutputTokens: upgraded ? undefined : provider.maxOutputTokens,
-      reasoningEffort: provider.reasoningEffort,
+      reasoningEffort: activeReasoningEffort,
+      useReasoningEffort,
+      useVendorThinking,
       jsonMode: useJsonMode,
       mergeSystemPrompt: mergeSystem,
       temperature: useTemperature ? provider.temperature : undefined,
@@ -387,7 +561,10 @@ export async function requestModel(provider, model, prompt, images, signal, budg
     } catch (cause) {
       signal?.throwIfAborted();
       const code = cause?.cause?.code || cause?.code || '';
-      const temporary = cause?.name === 'TimeoutError' || ['ECONNRESET','ECONNREFUSED','ETIMEDOUT','EAI_AGAIN','ENETUNREACH','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','UND_ERR_BODY_TIMEOUT','UND_ERR_HEADERS_TIMEOUT'].includes(code);
+      const causeMessage = cause?.cause?.message || cause?.message || '';
+      const temporary = cause?.name === 'TimeoutError'
+        || ['ECONNRESET','ECONNREFUSED','ETIMEDOUT','EAI_AGAIN','ENETUNREACH','UND_ERR_CONNECT_TIMEOUT','UND_ERR_SOCKET','UND_ERR_BODY_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_CLOSED','EPIPE','ECONNABORTED','ERR_HTTP2_STREAM_ERROR','ERR_HTTP2_SESSION_ERROR'].includes(code)
+        || /terminated|other side closed|socket hang up|stream.*(?:closed|failed|reset)/iu.test(causeMessage);
       if (temporary && cause?.name !== 'TimeoutError' && !retriedTransient && budget.remaining > 0) {
         retriedTransient = true;
         await retryDelay(700, signal); continue;
@@ -397,25 +574,68 @@ export async function requestModel(provider, model, prompt, images, signal, budg
       error.modelRequestFailure = { model, type: reason, code, attempts: attempt + 1 }; throw error;
     }
     if (!response.ok) {
-      if (response.status === 429 && rateLimitRetries < 2 && budget.remaining > 0) {
+      if (response.status === 429 && !isQuotaExhaustedError(text) && rateLimitRetries < rateLimitBackoff.length) {
         rateLimitRetries++;
-        const waitMs = parseRetryAfterMs(response.headers?.get?.('retry-after')) ?? (rateLimitRetries === 1 ? 1000 : 2000);
-        budget.onProgress?.({ status: 'retrying', model, message: `接口限流(429)，${waitMs}ms后重试` });
+        budget.remaining++;
+        const retryAfter = parseRetryAfterMs(response.headers?.get?.('retry-after'), 60000);
+        const rawWaitMs = retryAfter ?? withBackoffJitter(rateLimitBackoff[rateLimitRetries - 1], allowJitter);
+        const waitMs = reserveRetryCooldownWaitMs(cooldownKey, rawWaitMs, retryAfter !== null && retryAfter <= 100 ? 0 : cooldownSpacingMs);
+        reservedCooldownSlot = true;
+        budget.onProgress?.({ status: 'retrying', model, message: `接口限流(429)，${waitMs}ms后重试（第${rateLimitRetries}/${rateLimitBackoff.length}次）` });
         await retryDelay(waitMs, signal);
         continue;
       }
-      if (serverErrorRetries < 2 && response.status >= 500 && budget.remaining > 0) {
+      if (serverErrorRetries < serverErrorBackoff.length && response.status >= 500) {
         serverErrorRetries++;
-        const waitMs = parseRetryAfterMs(response.headers?.get?.('retry-after')) ?? (serverErrorRetries === 1 ? 500 : 2000);
-        budget.onProgress?.({ status: 'retrying', model, message: `模型服务繁忙(${response.status})，正在重试` });
+        budget.remaining++;
+        const retryAfter = parseRetryAfterMs(response.headers?.get?.('retry-after'), 60000);
+        const rawWaitMs = retryAfter ?? withBackoffJitter(serverErrorBackoff[serverErrorRetries - 1], allowJitter);
+        const waitMs = response.status === 503
+          ? reserveRetryCooldownWaitMs(cooldownKey, rawWaitMs, retryAfter !== null && retryAfter <= 100 ? 0 : Math.min(cooldownSpacingMs, 800))
+          : rawWaitMs;
+        if (response.status === 503) reservedCooldownSlot = true;
+        budget.onProgress?.({ status: 'retrying', model, message: `模型服务繁忙(${response.status})，${waitMs}ms后重试（第${serverErrorRetries}/${serverErrorBackoff.length}次）` });
         await retryDelay(waitMs, signal);
         continue;
       }
-      if ((response.status === 400 || response.status === 422) && budget.remaining > 0) {
+      if (response.status === 400 || response.status === 422) {
         if (useTemperature && /temperature/iu.test(text)) {
           useTemperature = false;
+          budget.remaining++;
           if (capKey) updateCapabilityCache(capKey, { temperatureUnsupported: true });
           budget.onProgress?.({ status: 'retrying', model, message: '接口不支持自定义temperature，正在使用接口默认值重试' });
+          continue;
+        }
+        const vendorThinkingSent = useVendorThinking && (isDashScopeOrQwenTarget(url, model) || (isZhipuGlmThinkingModel(url, model) && activeReasoningEffort === 'none'));
+        if (vendorThinkingSent && !downgradedVendorThinking && /enable_thinking|thinking_budget|(?:unknown|extra|invalid|unsupported).*\bthinking\b|\bthinking\b.*(?:not\s+supported|invalid|unrecognized|extra)/iu.test(text)) {
+          useVendorThinking = false;
+          downgradedVendorThinking = true;
+          budget.remaining++;
+          if (capKey) updateCapabilityCache(capKey, { vendorThinkingUnsupported: true });
+          budget.onProgress?.({ status: 'retrying', model, message: '接口不支持扩展思考预算字段，正在回退标准参数重试' });
+          continue;
+        }
+        if (activeReasoningEffort && useReasoningEffort && !downgradedEffortLevel && ['none', 'minimal', 'xhigh'].includes(activeReasoningEffort) && /reasoning_effort|reasoning\.effort|thinking_level|thinkinglevel|\beffort\b/iu.test(text) && /invalid|unsupported|must\s+be|allowed|enum|supported\s+values|low|medium|high/iu.test(text) && !/unknown\s+(?:parameter|field)|unrecognized\s+field|extra\s+inputs|parameter.*not\s+supported/iu.test(text)) {
+          const fallbackEffort = activeReasoningEffort === 'xhigh' ? 'high' : 'low';
+          const prevEffort = provider.reasoningEffort;
+          activeReasoningEffort = fallbackEffort;
+          downgradedEffortLevel = true;
+          budget.remaining++;
+          if (capKey && prevEffort) {
+            const existingMap = capabilityCache.get(capKey)?.downgradedEffort || {};
+            updateCapabilityCache(capKey, { downgradedEffort: { ...existingMap, [prevEffort]: fallbackEffort } });
+          }
+          budget.onProgress?.({ status: 'retrying', model, message: `接口不支持思考档位(${prevEffort})，正在降级为${fallbackEffort}重试` });
+          continue;
+        }
+        if (activeReasoningEffort && (useReasoningEffort || vendorThinkingSent) && !downgradedReasoning && /reasoning_effort|reasoning\.effort|thinking_config|thinkingconfig|thinking_level|thinkinglevel|thinking_budget|thinkingbudget|enable_thinking|\breasoning\b|\bthinking\b/iu.test(text)) {
+          useReasoningEffort = false;
+          useVendorThinking = false;
+          downgradedReasoning = true;
+          downgradedVendorThinking = true;
+          budget.remaining++;
+          if (capKey) updateCapabilityCache(capKey, { reasoningUnsupported: true, vendorThinkingUnsupported: true });
+          budget.onProgress?.({ status: 'retrying', model, message: '接口不支持思考深度参数，正在使用模型默认思考重试' });
           continue;
         }
         const jsonRejected = useJsonMode && !downgradedJson && /response_format|json_object|text\.format|responsemimetype|structured|json mode|unsupported.*format|invalid.*format/iu.test(text);
@@ -425,6 +645,7 @@ export async function requestModel(provider, model, prompt, images, signal, budg
           if (jsonRejected) { useJsonMode = false; downgradedJson = true; }
           if (systemRejected) { mergeSystem = true; downgradedSystem = true; }
           if (streamRejected) { useStream = false; downgradedStream = true; }
+          budget.remaining++;
           if (capKey) {
             updateCapabilityCache(capKey, {
               ...(jsonRejected ? { jsonModeUnsupported: true } : {}),
@@ -443,8 +664,13 @@ export async function requestModel(provider, model, prompt, images, signal, budg
           retriedOpaque400 = true;
           useTemperature = false;
           useJsonMode = false;
+          useReasoningEffort = false;
+          useVendorThinking = false;
           downgradedJson = true;
+          downgradedReasoning = true;
+          downgradedVendorThinking = true;
           if (hasStructuredSystem) { mergeSystem = true; downgradedSystem = true; }
+          budget.remaining++;
           budget.onProgress?.({ status: 'retrying', model, message: '上游节点参数不兼容(400)，正在精简参数重试' });
           await retryDelay(300, signal);
           continue;
@@ -456,27 +682,38 @@ export async function requestModel(provider, model, prompt, images, signal, budg
     const contentType = response.headers?.get?.('content-type') || '';
     const trimmed = text.trim();
     const isSse = /text\/event-stream/i.test(contentType) || (!trimmed.startsWith('{') && !trimmed.startsWith('[') && /^(?:data:|event:)/m.test(trimmed));
-    let result, usage;
-    if (isSse) {
-      try { ({ text: result, usage } = parseSseStream(text, protocol)); } catch (error) {
-        if (error.code === 'OUTPUT_TRUNCATED' && !upgraded && provider.maxOutputTokens && budget.remaining > 0) {
-          upgraded = true;
-          budget.onProgress?.({ status: 'retrying', model, message: '回答达到输出上限，正在使用接口默认额度重新评分' });
-          continue;
-        }
-        throw error;
+    let result, usage, json;
+    if (!isSse) {
+      try { json = JSON.parse(text); } catch { throw Error('模型接口返回HTML或无效JSON'); }
+    }
+    try {
+      if (isSse) {
+        ({ text: result, usage } = parseSseStream(text, protocol));
+      } else {
+        result = extractResponse(json, protocol);
+        usage = extractUsage(json, protocol);
       }
-    } else {
-      let json; try { json = JSON.parse(text); } catch { throw Error('模型接口返回HTML或无效JSON'); }
-      try { result = extractResponse(json, protocol); } catch (error) {
-        if (error.code === 'OUTPUT_TRUNCATED' && !upgraded && provider.maxOutputTokens && budget.remaining > 0) {
-          upgraded = true;
-          budget.onProgress?.({ status: 'retrying', model, message: '回答达到输出上限，正在使用接口默认额度重新评分' });
-          continue;
-        }
-        throw error;
+    } catch (error) {
+      if (error.code === 'OUTPUT_TRUNCATED' && !upgraded && provider.maxOutputTokens && budget.remaining > 0) {
+        upgraded = true;
+        budget.onProgress?.({ status: 'retrying', model, message: '回答达到输出上限，正在使用接口默认额度重新评分' });
+        continue;
       }
-      usage = extractUsage(json, protocol);
+      if (serverErrorRetries < serverErrorBackoff.length && isTransientStreamOrUpstreamError(error)) {
+        serverErrorRetries++;
+        budget.remaining++;
+        const fallbackToNonStream = isSse && serverErrorRetries >= 2 && useStream;
+        if (fallbackToNonStream) useStream = false;
+        const waitMs = withBackoffJitter(serverErrorBackoff[serverErrorRetries - 1], allowJitter);
+        budget.onProgress?.({
+          status: 'retrying',
+          model,
+          message: fallbackToNonStream ? '流式响应多次中断，正在切换非流式模式重试' : '模型上游响应异常，正在重试',
+        });
+        await retryDelay(waitMs, signal);
+        continue;
+      }
+      throw error;
     }
     if (!result.trim()) throw Error('模型返回空正文');
     if (usage) budget.onUsage?.(usage);

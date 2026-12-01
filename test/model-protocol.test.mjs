@@ -505,3 +505,92 @@ test('chat and responses SSE streams parse content, reset idle timeout per chunk
   assert.equal(requests.length, 1);
   assert.equal(requests[0].body.stream, false);
 });
+
+test('requestModel retries transient Upstream HTTP/2 stream errors, falls back to non-stream, and skips fatal auth/quota', async t => {
+  const requests = [];
+  let scenario = 'retry_once';
+  const server = http.createServer(async (req, res) => {
+    const raw = [];
+    for await (const chunk of req) raw.push(chunk);
+    const body = JSON.parse(Buffer.concat(raw).toString('utf8'));
+    requests.push({ url: req.url, body });
+
+    if (scenario === 'quota_429') {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: '企业总额度已全部用尽，请联系管理员充值' } }));
+      return;
+    }
+    if (scenario === 'sse_auth_error') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end('event: error\ndata: {"type":"error","error":{"message":"Invalid API key provided"}}\n\n');
+      return;
+    }
+    if (scenario === 'retry_once') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      if (requests.length === 1) {
+        res.end('event: error\ndata: {"type":"error","error":{"message":"Upstream HTTP/2 stream failed"}}\n\n');
+      } else {
+        res.end('event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output_text":"{\\"score\\":10}"}}\n\n');
+      }
+      return;
+    }
+    if (scenario === 'fallback_non_stream') {
+      if (body.stream) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end('event: error\ndata: {"type":"error","error":{"message":"Upstream HTTP/2 stream failed"}}\n\n');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'completed', output_text: '{"score":7}' }));
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+
+  resetModelCapabilityCache();
+  const base = `http://127.0.0.1:${server.address().port}/v1`;
+  const provider = { protocol: 'responses', endpoint: base, apiKey: 'k' };
+
+  // 1. Responses SSE Upstream HTTP/2 stream failed on attempt 1 -> retries stream:true and succeeds
+  scenario = 'retry_once';
+  requests.length = 0;
+  const retryRes = await requestModel(provider, 'm-upstream-1', 'hi', [], undefined, { remaining: 4 });
+  assert.equal(retryRes, '{"score":10}');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].body.stream, true);
+  assert.equal(requests[1].body.stream, true);
+
+  // 2. Consecutive SSE Upstream HTTP/2 stream failed -> falls back to stream:false without poisoning capabilityCache
+  scenario = 'fallback_non_stream';
+  requests.length = 0;
+  const fallbackRes = await requestModel(provider, 'm-upstream-2', 'hi', [], undefined, { remaining: 4 });
+  assert.equal(fallbackRes, '{"score":7}');
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0].body.stream, true);
+  assert.equal(requests[1].body.stream, true);
+  assert.equal(requests[2].body.stream, false);
+
+  // Subsequent request for same model must still attempt stream:true first
+  scenario = 'retry_once';
+  requests.length = 0;
+  await requestModel(provider, 'm-upstream-2', 'hi', [], undefined, { remaining: 4 });
+  assert.equal(requests[0].body.stream, true);
+
+  // 3. Non-retryable SSE auth error fails fast without retry
+  scenario = 'sse_auth_error';
+  requests.length = 0;
+  await assert.rejects(
+    requestModel(provider, 'm-auth', 'hi', [], undefined, { remaining: 4 }),
+    /Invalid API key/
+  );
+  assert.equal(requests.length, 1);
+
+  // 4. HTTP 429 hard quota exhaustion fails fast without retry
+  scenario = 'quota_429';
+  requests.length = 0;
+  await assert.rejects(
+    requestModel(provider, 'm-quota', 'hi', [], undefined, { remaining: 4 }),
+    /企业总额度已全部用尽/
+  );
+  assert.equal(requests.length, 1);
+});

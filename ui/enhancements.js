@@ -80,7 +80,7 @@ export function buildLayout() {
   $('apiKey').insertAdjacentHTML('afterend','<button id="toggleKey" class="text-button" type="button">显示密钥</button>');
   $('modelCatalog').insertAdjacentHTML('afterend','<details><summary>手动管理模型目录</summary><div class="controls"><label>新增模型 ID<input id="newModelId"></label><button id="addModelId">添加</button></div><div id="manualModelList" class="model-list"></div></details>');
   $('addWorkflow').insertAdjacentHTML('afterend','<button id="deleteWorkflow" class="danger">删除</button>');
-  $('primaryModel').closest('label').insertAdjacentHTML('afterend','<label class="wide">主评思考深度<select id="primaryEffort"><option value="">默认（由模型自动决定）</option><option value="none">不额外思考（最快）</option><option value="minimal">极简思考</option><option value="low">浅度思考</option><option value="medium">适中思考</option><option value="high">深度思考（复杂题推荐）</option><option value="xhigh">超深思考（最慢）</option></select></label>');
+  $('primaryModel').closest('label').insertAdjacentHTML('afterend','<label class="wide">主评思考深度<select id="primaryEffort"><option value="">默认（模型自由思考，可能较慢）</option><option value="none">不额外思考（最快）</option><option value="minimal">极简思考（≤512词，推荐提速）</option><option value="low">浅度思考（≤1024词，兼顾速度与准确）</option><option value="medium">适中思考（≤2048词）</option><option value="high">深度思考（≤4096词，复杂题）</option><option value="xhigh">超深思考（最慢）</option></select></label>');
   $('secondaryModel').closest('label').insertAdjacentHTML('afterend','<label class="wide dual-control">复评思考深度<select id="secondaryEffort"></select></label>');
   $('arbitrationModel').closest('label').insertAdjacentHTML('afterend','<label class="wide dual-control">仲裁思考深度<select id="arbitrationEffort"></select></label>');
   $('secondaryEffort').innerHTML=$('primaryEffort').innerHTML;$('arbitrationEffort').innerHTML=$('primaryEffort').innerHTML;
@@ -97,7 +97,7 @@ export function buildLayout() {
   historyDialog.innerHTML='<div class="history-dialog-heading"><h2 id="historyDialogTitle">评阅详情</h2><div class="history-dialog-actions"><button id="historyRecordPrev" type="button" class="small" title="上一份记录 (←)">← 上一份</button><button id="historyRecordNext" type="button" class="small" title="下一份记录 (→)">下一份 →</button><button id="closeHistory" aria-label="关闭评阅详情">×</button></div></div>';
   document.body.append(historyDialog);$('historyDetail').querySelector('h2').remove();historyDialog.append($('historyDetail'));
   $('historyImages').before($('historyReadable'));$('historyImages').before(Object.assign(document.createElement('h3'),{textContent:'题目 / 答卷图片',className:'review-images-title'}));
-  $('historyReadable').insertAdjacentHTML('beforebegin','<section id="historySummary" class="history-summary" aria-label="记录摘要"><div><span>任务</span><strong id="historySummaryTask">—</strong></div><div><span>方案</span><strong id="historySummaryPreset">—</strong></div><div><span>最终得分</span><strong id="historySummaryScore" class="history-summary-score">—</strong></div><div><span>提交状态</span><strong id="historySummaryState">—</strong></div><div><span>时间</span><strong id="historySummaryTime">—</strong></div><div><span>模式</span><strong id="historySummaryMode">—</strong></div></section>');
+  $('historyReadable').insertAdjacentHTML('beforebegin','<section id="historySummary" class="history-summary" aria-label="记录摘要"><div><span>任务</span><strong id="historySummaryTask">—</strong></div><div><span>方案</span><strong id="historySummaryPreset">—</strong></div><div><span>最终得分</span><strong id="historySummaryScore" class="history-summary-score">—</strong></div><div><span>提交状态</span><strong id="historySummaryState">—</strong></div><div><span>时间</span><strong id="historySummaryTime">—</strong></div><div><span>耗时</span><strong id="historySummaryDuration">—</strong></div><div><span>模式</span><strong id="historySummaryMode">—</strong></div></section>');
   $('closeHistory').onclick=()=>historyDialog.close();
   historyDialog.addEventListener('click',event=>{if(event.target===historyDialog){const rect=historyDialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)historyDialog.close();}});
   $('historyFilter').closest('label').insertAdjacentHTML('afterend','<label>仲裁审查<select id="arbitrationFilter"><option value="">全部记录</option><option value="arbitration">只看仲裁记录</option></select></label>');
@@ -451,11 +451,17 @@ export function createEnhancements({getConfig,save,action,markDirty,renderPreset
   $('providerModelSearch')?.addEventListener('input',renderManualModelList);
   function provider() {const p=getConfig().providers[$('providerSelect').value] || {};const summary=$('providerSummary');summary.replaceChildren();const empty=!Object.keys(getConfig().providers).length;for(const id of ['editProvider','viewProviderModels','deleteProvider'])$(id).disabled=empty;if(empty){summary.textContent='尚未添加模型供应商，点击新建开始配置。';renderManualModelList();return;}for(const [label,value] of [['接口状态',p.endpoint&&(p.apiKey||p.apiKeyEnv)?'已配置':'待配置'],['协议',{chat:'Chat Completions',responses:'Responses',gemini:'Gemini 原生'}[p.protocol||'chat']],['模型目录',`${(p.models||[]).length} 个模型`]]){const item=document.createElement('div'),title=document.createElement('span'),text=document.createElement('strong');title.textContent=label;text.textContent=value;item.append(title,text);summary.append(item);}renderManualModelList();}
   function workflow() {const w=getConfig().workflows[$('workflowSelect').value];for(const [prefix,entry]of[['primary',w.model],['secondary',w.dualEval?.secondary],['arbitration',w.dualEval?.arbitration]])$(prefix+'Effort').value=entry?.reasoningEffort||'';$('outputLimit').checked=w.outputLimitEnabled!==false && !!w.maxOutputTokens;$('outputTokens').value=w.maxOutputTokens||4096;$('requestBudget').value=getConfig().requestBudget||6;$('gradingTimeoutSeconds').value=Math.round((getConfig().gradingTimeoutMs||600000)/1000);$('recognitionPolicy').value=w.recognitionPolicy||'manual';dual();updateWorkflowStatus();}
+  const effortShortLabels={none:'不思考',minimal:'极简思考',low:'浅度思考',medium:'适中思考',high:'深度思考',xhigh:'超深思考'};
   function updateWorkflowStatus(){
     const primaryModel=$('primaryModel')?.value.trim(),primaryProvider=$('primaryProvider')?.value;
     const dualEnabled=$('dual')?.checked;
-    if($('workflowStatusPrimary'))$('workflowStatusPrimary').textContent=primaryModel?`${primaryProvider} · ${primaryModel}`:'待配置';
-    if($('workflowStatusDual'))$('workflowStatusDual').textContent=dualEnabled?`已启用 · 复评 ${$('secondaryModel').value.trim()||'待配置'} · 仲裁 ${$('arbitrationModel').value.trim()||'待配置'}`:'未启用';
+    const pEff=$('primaryEffort')?.value||'',sEff=$('secondaryEffort')?.value||'',aEff=$('arbitrationEffort')?.value||'';
+    for(const [prefix,val] of [['primary',pEff],['secondary',sEff],['arbitration',aEff]]){
+      const sum=$(prefix+'Panel')?.querySelector('details > summary');
+      if(sum)sum.textContent=val?`思考深度：${effortShortLabels[val]||val}`:'思考深度：默认（点此可限制思考长度提速）';
+    }
+    if($('workflowStatusPrimary'))$('workflowStatusPrimary').textContent=primaryModel?`${primaryProvider} · ${primaryModel}${pEff?`（${effortShortLabels[pEff]||pEff}）`:''}`:'待配置';
+    if($('workflowStatusDual'))$('workflowStatusDual').textContent=dualEnabled?`已启用 · 复评 ${$('secondaryModel').value.trim()||'待配置'}${sEff?`(${effortShortLabels[sEff]||sEff})`:''} · 仲裁 ${$('arbitrationModel').value.trim()||'待配置'}${aEff?`(${effortShortLabels[aEff]||aEff})`:''}`:'未启用';
     if($('workflowStatusType'))$('workflowStatusType').textContent=$('questionType').value==='objective'?'客观题 · 逐项一致':`主观题 · 分差 ≤ ${$('threshold').value||0} 分`;
     if($('workflowStatusBudget'))$('workflowStatusBudget').textContent=`${$('requestBudget').value||6} 次 · 超时 ${Math.round((Number($('gradingTimeoutSeconds').value)||600)/60)} 分钟`;
   }
@@ -475,7 +481,7 @@ export function createEnhancements({getConfig,save,action,markDirty,renderPreset
     updateWorkflowStatus();
   }
   $('recognitionPolicy').addEventListener('change',dual);$('questionType').addEventListener('change',dual);$('dual').addEventListener('change',dual);$('outputLimit').addEventListener('change',dual);
-  for(const id of ['primaryProvider','primaryModel','secondaryProvider','secondaryModel','arbitrationProvider','arbitrationModel','threshold','requestBudget','gradingTimeoutSeconds']){$(id).addEventListener('input',updateWorkflowStatus);$(id).addEventListener('change',updateWorkflowStatus);}
+  for(const id of ['primaryProvider','primaryModel','secondaryProvider','secondaryModel','arbitrationProvider','arbitrationModel','primaryEffort','secondaryEffort','arbitrationEffort','threshold','requestBudget','gradingTimeoutSeconds']){$(id).addEventListener('input',updateWorkflowStatus);$(id).addEventListener('change',updateWorkflowStatus);}
   $('toggleKey').onclick=()=>{$('apiKey').type=$('apiKey').type==='password'?'text':'password';$('toggleKey').textContent=$('apiKey').type==='password'?'显示密钥':'隐藏密钥';};
   // Only redraw scoring rows: the other form fields may contain unsaved text and images.
   $('detectUnits').onclick=()=>action(async()=>{await api('/api/diagnose',{});const s=await api('/api/state');if(!s.snapshot?.units.length)throw Error('未检测到评分框');if(document.querySelectorAll('.unit-row').length && !confirm('用当前页面评分框替换现有分项？'))return;const p=getConfig().presets[$('presetSelect').value];p.scoring ||= {};p.scoring.units=s.snapshot.units.map(u=>({label:u.label,maxScore:u.maxScore,roundStep:Number($('roundStep').value)||1}));renderUnits(p.scoring.units);markDirty('presets');});
@@ -497,6 +503,14 @@ export function createEnhancements({getConfig,save,action,markDirty,renderPreset
     if($('historySummaryScore'))$('historySummaryScore').textContent=Number.isFinite(record.result?.score)?`${record.result.score} 分`:'—';
     if($('historySummaryState'))$('historySummaryState').textContent=(states[record.state] || record.state || '未记录')+(record.receipt?.confirmed?' · 回执已确认':'');
     if($('historySummaryTime'))$('historySummaryTime').textContent=record.time?new Date(record.time).toLocaleString('zh-CN'):'未记录';
+    if($('historySummaryDuration')){
+      const ms = record.timing?.activeDurationMs ?? record.timing?.totalDurationMs ?? record.result?.timing?.gradingDurationMs;
+      if (Number.isFinite(ms) && ms >= 0) {
+        $('historySummaryDuration').textContent = ms < 1000 ? `${Math.round(ms)}ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60000)}分${((ms % 60000) / 1000).toFixed(1)}秒`;
+      } else {
+        $('historySummaryDuration').textContent = '未记录';
+      }
+    }
     if($('historySummaryMode'))$('historySummaryMode').textContent=modes[record.mode] || '旧记录未保存模式';
   }
   updateHistorySummary();
@@ -509,12 +523,14 @@ export function createEnhancements({getConfig,save,action,markDirty,renderPreset
     const page=document.querySelector('.page-check-result')?.dataset.status==='success';
     const mode=$('mode')?.value||'trial';
     const modeLabel={trial:'人工确认',normal:'倒计时提交',unattended:'无人值守'}[mode]||mode;
+    const cfg=getConfig(),activePreset=cfg?.presets?.[cfg.active],activeWf=cfg?.workflows?.[activePreset?.workflowId];
+    const unattendedSingleConflict=mode==='unattended' && !activeWf?.dualEval?.enabled;
     const values={
       preset:{complete:prepared(0),state:prepared(0)?'已完成':'待设置'},
-      scoring:{complete:prepared(1),state:prepared(1)?'已完成':'待设置'},
+      scoring:{complete:prepared(1),state:prepared(1)?(activeWf?.dualEval?.enabled?'已完成':'已完成（单评）'):'待设置'},
       browser:{complete:browser,state:browser?'已连接':'未连接'},
       page:{complete:page,state:page?'已识别':'待检查'},
-      mode:{complete:true,state:modeLabel}
+      mode:{complete:!unattendedSingleConflict,state:unattendedSingleConflict?'单评请改选倒计时/人工':modeLabel}
     };
     for(const item of checklist.querySelectorAll('[data-check]')){
       const value=values[item.dataset.check];if(!value)continue;
