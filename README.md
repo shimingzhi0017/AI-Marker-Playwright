@@ -1,10 +1,10 @@
 # AI阅卷工作台
 
-面向教师的本地可视化 AI 阅卷工作台。源码更新：**2026-11-30**；Windows 便携包：**v2026.11.30**。
+面向教师的本地可视化 AI 阅卷工作台。源码更新：**2026-12-02**；Windows 便携包：**v2026.12.02**。
 
 从“开始阅卷”主流程出发，完成评分方案、模型配置、页面检查、自动评分、人工确认、历史追踪与结果导出。
 
-[下载 Windows 便携版 ZIP](https://github.com/shimingzhi0017/AI-Marker-Playwright/releases/latest/download/AI-Marker-Playwright-portable.zip) · [查看 v2026.11.30 发布说明](https://github.com/shimingzhi0017/AI-Marker-Playwright/releases/tag/v2026.11.30)
+[下载 Windows 便携版 ZIP](https://github.com/shimingzhi0017/AI-Marker-Playwright/releases/latest/download/AI-Marker-Playwright-portable.zip) · [查看 v2026.12.02 发布说明](https://github.com/shimingzhi0017/AI-Marker-Playwright/releases/tag/v2026.12.02)
 
 ## 当前版本亮点
 
@@ -14,6 +14,12 @@
 - **人工确认**：评分结果、识别内容和评分理由可在提交前检查与修改。
 - **任务与历史**：支持独立并发任务、暂停、历史详情以及 JSON、CSV、带图 HTML 导出。
 - **Windows 便携版**：ZIP 内置运行所需组件，解压后双击“启动工作台.cmd”即可使用，无需单独安装 Node.js。
+
+## 2026-12-02 更新
+
+- **物理学科专项优化**：围绕物理题的模型建立、受力与方向、公式适用条件、单位与数量级、图像信息、分步得分和错误依赖，细化评分标准生成与实际阅卷提示词。
+- **评分标准更贴合作答证据**：区分物理概念或模型错误、计算细节错误和书写省略，要求每项扣分对应学生实际写法、评分条款和具体分值，并保留可接受的等价表达。
+- **给其他老师的使用建议**：不同年级、题型、考试要求和本地评分习惯可能需要不同口径。使用本项目时，请根据自己的需要让 AI 继续优化提示词和评分标准；本项目的物理优化过程与提示词经验可作为参考，生成后仍应由教师检查并用真实答卷试评。
 
 ## 2026-11-30 更新
 
